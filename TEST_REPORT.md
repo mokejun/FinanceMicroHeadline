@@ -13,11 +13,11 @@
 
 | 测试项 | 命令 / 验证方式 | 真实结果 |
 | :--- | :--- | :--- |
-| **全量自动化测试（第一～四阶段全集）** | `.venv/bin/pytest -q` | **258 passed, 1 skipped, 0 failed**（175.63 秒） |
+| **全量自动化测试（第一～四阶段全集）** | `.venv/bin/pytest -q` | **259 passed, 1 skipped, 0 failed**（84.78 秒） |
 | 跳过项说明 | `tests/test_claude_client.py` 在线付费 API 拨测 | 需显式传入 `FMH_LIVE_TEST=1`，遵循规范不擅自触发付费请求 |
-| **第四阶段专项与八大场景测试全集** | `.venv/bin/pytest tests/test_phase4_*.py -q` | **26 passed, 0 failed** |
-| **真实数据库副本安全迁移检验** | 复制真实 `data/workbench.db` 至 `/tmp/fcp_phase4_verify` 连续执行两次 `db.init_db()` | 首次自动生成在线热备份 `workbench_before_fcp_phase4_*.db`；`PRAGMA integrity_check = ok`；全库 **67 张表**、**40 套 Prompt（含 13 套 `p4_*`）**、**6 套五体裁+全局默认规则**就绪；原 **30 条新闻、4 个选题、6 个服务商** 100% 保留；二次执行幂等不重复生成备份 |
-| **Streamlit Headless + Agent API 实机运行检验** | `streamlit run app.py --server.headless=true --server.enableAgentApi=true --server.port=8598` | `/_stcore/health` 返回 `ok`；通过 `/_stcore/agent/interact` 依次访问首页、`article_diagnosis`、`factcheck`、`quality_optimize_diff`、`pre_publish_review`、`quality_rules` 均返回 `status: ready`；服务端控制台 **0 条异常、0 条废弃参数警告** |
+| **第四阶段专项与八大场景测试全集** | `.venv/bin/pytest tests/test_phase4_*.py -q` | **27 passed, 0 failed** |
+| **真实数据库副本安全迁移检验** | 复制真实 `data/workbench.db` 至 `/tmp/fcp_phase4_verify` 连续执行两次 `db.init_db()` | 首次自动生成在线热备份 `workbench_before_fcp_phase4_*.db`；`PRAGMA integrity_check = ok`；全库 **67 张表**、**40 套 Prompt（含 13 套 `p4_*`）**、**6 条默认规则配置（5 种体裁 + 1 份通用规则）**就绪；原 **30 条新闻、4 个选题、6 个服务商** 100% 保留；二次执行幂等不重复生成备份 |
+| **Streamlit Headless + Agent API 实机运行检验** | `streamlit run app.py --server.headless=true --server.enableAgentApi=true --server.port=8598` | `/_stcore/health` 返回 `ok`；通过 `/_stcore/agent/interact` 依次访问首页、`article_diagnosis`、`factcheck`、`quality_optimize_diff`、`pre_publish_review`、`quality_rules` 均返回 `status: ready`；服务端控制台在启动阶段无报错（逐请求日志未做完整审查） |
 
 ### 二、第四阶段新增测试文件明细
 

@@ -22,6 +22,12 @@ AI_STYLE_DISCLAIMER = (
     "本检查属于写作风格与表达自然度诊断，不是能够证明文章是否由 AI 生成的技术检测，系统绝不虚构『AI生成概率』。"
 )
 
+_BUILTIN_STYLE_PHRASES: dict[str, str] = {
+    "真正值得思考的是": "更关键的问题是",
+    "值得关注的是": "具体来看",
+    "不容忽视的是": "同时需要留意",
+}
+
 _FORMULAIC_OPENINGS = (
     "在当今",
     "随着经济的发展",
@@ -372,8 +378,14 @@ def run_ai_style_expression_check(
     last_para = paras[-1] if paras else ""
 
     rules = quality_repo.get_effective_rules(article.get("article_type") or "viewpoint_micro")
-    bl = rules["common"].get("ai_style_blacklist") or {}
+    bl = dict(rules["common"].get("ai_style_blacklist") or {})
     reps_map: dict[str, str] = dict(bl.get("replacements") or {})
+    # 内置补充：需求点名的高频套话。已迁移过的旧库配置里可能没有，这里并入检查（单次出现仍按克制原则判低风险）。
+    bl["sentence_patterns"] = list(bl.get("sentence_patterns") or [])
+    for expr, rep in _BUILTIN_STYLE_PHRASES.items():
+        if expr not in bl["sentence_patterns"] and expr not in (bl.get("words") or []):
+            bl["sentence_patterns"].append(expr)
+        reps_map.setdefault(expr, rep)
 
     blacklist_hits: list[dict[str, Any]] = []
     det_issues: list[dict[str, Any]] = []
@@ -468,7 +480,7 @@ def run_ai_style_expression_check(
         "overused_parallelism": over_parallel,
         "excessive_transitions": excessive_trans,
         "vague_cliches": any(w in content for w in ("值得关注", "不容忽视", "毋庸置疑")),
-        "fixed_think_phrases": any(w in content for w in ("真正值得关注的是", "这才是最值得思考的地方")),
+        "fixed_think_phrases": any(w in content for w in ("真正值得关注的是", "真正值得思考的是", "这才是最值得思考的地方")),
         "meaningless_subheadings": meaningless_sub,
         "cookie_cutter_ending": cookie_end,
         "correct_but_empty_sentences": any(w in content for w in ("机遇与挑战并存", "是一把双刃剑", "在波澜壮阔的")),

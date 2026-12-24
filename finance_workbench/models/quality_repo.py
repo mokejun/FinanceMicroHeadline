@@ -165,6 +165,7 @@ DEFAULT_GLOBAL_COMMON_RULES: dict[str, Any] = {
         ],
         "sentence_patterns": [
             "真正值得关注的是",
+            "真正值得思考的是",
             "这才是最值得思考的地方",
             "不仅……而且……更……",
             "你怎么看？欢迎在评论区留言",

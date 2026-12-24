@@ -30,10 +30,10 @@
 - `services/pre_publish_service.py` & `services/quality_preference_service.py`：A~E 五大类共 25 项发布前审核清单、重大阻断项置顶、三级审核结论与四类人工签批（绝不自动外发）；个人质量偏好学习汇总、开关控制与显式确认权重微调。
 
 ### 4. 前端 16 大功能视图与全入口打通
-- 新增与升级：`ui/quality_article_picker.py`、`ui/pages/article_diagnosis.py`（10 子视图统一诊断中心）、`ui/pages/factcheck.py`、`ui/pages/quality_optimize_diff.py`、`ui/pages/pre_publish_review.py`、`ui/pages/quality_rules.py`，并在 `ai_writing.py`、`works_center.py`、`article_detail.py`、`content.py` 打通快捷送检与送审入口；全程遵循最新 Streamlit `width="stretch"` 规范，零废弃参数警告。
+- 新增与升级：`ui/quality_article_picker.py`、`ui/pages/article_diagnosis.py`（10 子视图统一诊断中心）、`ui/pages/factcheck.py`、`ui/pages/quality_optimize_diff.py`、`ui/pages/pre_publish_review.py`、`ui/pages/quality_rules.py`，并在 `ai_writing.py`、`works_center.py`、`article_detail.py`、`content.py` 打通快捷送检与送审入口；全程遵循最新 Streamlit `width="stretch"` 规范。
 
 ### 5. 全量测试与文档交付
-- 新增 8 个第四阶段专项、UI 与八大场景真实测试模块（26 项综合测试），全量自动化测试 **`258 passed, 1 skipped, 0 failed`**。
+- 新增 8 个第四阶段专项、UI 与八大场景真实测试模块（27 项综合测试），全量自动化测试 **`259 passed, 1 skipped, 0 failed`**。
 - 更新 `PROJECT_SPEC.md`、`DEVELOPMENT_PLAN.md`、`CHANGELOG.md`、`TEST_REPORT.md`；新增 `PHASE4_FEATURES.md`、`QUALITY_REVIEW_GUIDE.md`、`FACT_CHECK_GUIDE.md`、`ORIGINALITY_CHECK_GUIDE.md`、`PRE_PUBLISH_GUIDE.md`。
 
 ---

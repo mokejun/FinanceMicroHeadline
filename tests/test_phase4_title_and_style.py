@@ -75,3 +75,19 @@ def test_ai_style_check_single_occurrence_tolerance_blacklist_and_one_click_repl
     assert len(versions) == 2
     v1 = next(v for v in versions if v["version_no"] == 1)
     assert "史诗级风口" in v1["content"]
+
+
+def test_ai_style_check_detects_named_stock_phrases_even_on_migrated_config(fcp_workspace):
+    """需求点名的『真正值得思考的是』『值得关注的是』等套话必须能被定位并给出替代表达。"""
+    proj = writing_studio_repo.create_project(title="点名套话", article_type="viewpoint_micro")
+    art = writing_studio_repo.create_generated_article(
+        project_id=proj["id"],
+        article_type="viewpoint_micro",
+        title="套话定位测试",
+        content="光模块订单增加。\n\n真正值得思考的是，产能能否兑现。\n\n值得关注的是，毛利率走势。不容忽视的是，客户集中度。",
+    )
+    rec = title_style_checks.run_ai_style_expression_check(art, allow_ai=False)
+    hits = {h["expression"]: h for h in rec["blacklist_hits"]}
+    assert "真正值得思考的是" in hits and hits["真正值得思考的是"]["paragraph_indices"] == [2]
+    assert hits["值得关注的是"]["natural_replacement"]
+    assert hits["不容忽视的是"]["paragraph_indices"] == [3]
