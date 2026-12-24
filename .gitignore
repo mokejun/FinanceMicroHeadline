@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/*.db
+data/*.db-*
+data/backups/
+data/materials/
+data/logs/
+backups/
+*secrets*.json
+.streamlit/secrets.toml
+.claude/
+.agents/
+.DS_Store
