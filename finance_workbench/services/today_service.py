@@ -1,4 +1,4 @@
-"""今日选题：按需自动刷新公开财经源，并按写作价值给当日财经热点排序（纯本地规则，不调用 AI）。"""
+"""今日选题：按需自动刷新公开财经源和头条热榜，在榜财经话题优先，其余按写作价值排序（纯本地规则，不调用 AI）。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from finance_workbench import db
 from finance_workbench.logging_utils import get_logger
 from finance_workbench.models import hot_topics_repo, sources_repo
-from finance_workbench.services import dedup, radar_service
+from finance_workbench.services import dedup, radar_service, toutiao_hot_service
 
 logger = get_logger(__name__)
 
@@ -64,24 +64,36 @@ def needs_auto_refresh(now: datetime | None = None) -> bool:
     return last is None or (now or datetime.now()) - last >= AUTO_REFRESH_INTERVAL
 
 
-def refresh_now(*, adapter_factory=None) -> radar_service.RadarRunResult:
-    """补齐推荐源后刷新全部已启用的公开订阅源，并记录刷新时间。"""
+def refresh_now(*, adapter_factory=None, hot_board_http_get=None) -> radar_service.RadarRunResult:
+    """补齐推荐源后刷新全部已启用的公开订阅源，再抓一次头条热榜，并记录刷新时间。"""
     try:
         sources_repo.ensure_recommended_sources()
     except Exception as exc:  # noqa: BLE001
         logger.warning("ensure_recommended_sources failed: %s", exc)
     kwargs = {"adapter_factory": adapter_factory} if adapter_factory else {}
     result = radar_service.refresh_feeds(limit=50, **kwargs)
+    hot = toutiao_hot_service.capture(http_get=hot_board_http_get) if hot_board_http_get else toutiao_hot_service.capture()
+    if hot.error:
+        result.errors.append((toutiao_hot_service.SOURCE_NAME, hot.error))
+    else:
+        result.notices.append(f"头条热榜 {hot.total} 条，其中财经话题 {len(hot.kept)} 条（过滤企业/人物动态 {len(hot.dropped_gossip)} 条）")
     _mark_refreshed()
     return result
 
 
-def score_topic(topic: dict, *, now: datetime | None = None) -> tuple[float, list[str]]:
-    """返回 (写作价值分, 理由标签)。分数只用于排序，不代表任何平台推荐数据。"""
+def score_topic(topic: dict, *, now: datetime | None = None, heat: dict | None = None) -> tuple[float, list[str]]:
+    """返回 (排序分, 理由标签)。分数只用于排序；``heat`` 是该话题在头条热榜上的公开热度（没上榜为 None）。"""
     title = topic.get("title", "") or ""
     summary = topic.get("summary", "") or ""
     text = f"{title} {summary}"
     score, reasons = 50.0, []
+    if heat:
+        score += toutiao_hot_service.heat_bonus(heat)
+        reasons.append("头条热榜")
+    if topic.get("origin") == toutiao_hot_service.ORIGIN and topic.get("content_status") not in ("fetched", "manual"):
+        # 热榜只给标题；同一件事有新闻原文时让原文那条排在前面
+        score -= 8
+        reasons.append("只有标题")
     roundup = is_roundup_topic(title, summary)
     if roundup:
         # 汇总早报把十几条不相关标题拼在一起，不适合直接当单篇微头条选题，也不应靠堆关键词刷高分
@@ -131,13 +143,15 @@ def same_story(a: str, b: str) -> bool:
 
 
 def ranked_topics(*, limit: int = 12, time_range: str = "3d", now: datetime | None = None) -> list[dict]:
-    """取近期未归档热点，按写作价值排序并合并标题高度相似的重复条目。"""
+    """取近期未归档热点排序：正在头条热榜上的在前，组内按分数；合并标题高度相似的重复条目。"""
     rows, _ = hot_topics_repo.list_hot_topics(limit=300, time_range=time_range)
+    heat_list = toutiao_hot_service.current_heat(now=now)
     scored = []
     for t in rows:
-        s, reasons = score_topic(t, now=now)
-        scored.append({**t, "today_score": s, "today_reasons": reasons})
-    scored.sort(key=lambda x: x["today_score"], reverse=True)
+        h = toutiao_hot_service.heat_for_topic(t, heat_list)
+        s, reasons = score_topic(t, now=now, heat=h)
+        scored.append({**t, "today_score": s, "today_reasons": reasons, "toutiao_heat": h})
+    scored.sort(key=lambda x: (bool(x["toutiao_heat"] and x["toutiao_heat"]["on_board"]), x["today_score"]), reverse=True)
     picked: list[dict] = []
     for t in scored:
         if any(same_story(t["title"], p["title"]) for p in picked):

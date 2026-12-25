@@ -1668,6 +1668,25 @@ CREATE INDEX IF NOT EXISTS idx_opt_records_article ON article_optimization_recor
 CREATE INDEX IF NOT EXISTS idx_quality_feedback_article ON quality_feedback_records(generated_article_id, id DESC);
 """
 
+TOUTIAO_HOT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS toutiao_hot_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    captured_at TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    cluster_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    hot_value INTEGER NOT NULL DEFAULT 0,
+    categories TEXT NOT NULL DEFAULT '[]',
+    label TEXT NOT NULL DEFAULT '',
+    subfield TEXT NOT NULL DEFAULT '',
+    kept INTEGER NOT NULL DEFAULT 0,
+    drop_reason TEXT NOT NULL DEFAULT '',
+    hot_topic_id INTEGER REFERENCES hot_topics(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_toutiao_hot_captured ON toutiao_hot_snapshots(captured_at DESC);
+CREATE INDEX IF NOT EXISTS idx_toutiao_hot_cluster ON toutiao_hot_snapshots(cluster_id, captured_at DESC);
+"""
+
 SCHEMA = (
     PHASE1_SCHEMA
     + PHASE2_SCHEMA
@@ -1676,6 +1695,7 @@ SCHEMA = (
     + FCP_PHASE2_SCHEMA
     + FCP_PHASE3_SCHEMA
     + FCP_PHASE4_SCHEMA
+    + TOUTIAO_HOT_SCHEMA
 )
 
 

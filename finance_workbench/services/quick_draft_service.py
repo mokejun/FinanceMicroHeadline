@@ -26,6 +26,7 @@ from finance_workbench.services import (
     radar_service,
     title_style_checks,
     today_service,
+    toutiao_hot_service,
 )
 from finance_workbench.services.ai_provider_manager import AIProviderManager
 
@@ -34,6 +35,10 @@ logger = get_logger(__name__)
 QUICK_ARTICLE_TYPES = writing_studio_repo.MICRO_ARTICLE_TYPES
 CONFIRM_STATUSES = ("need_user_confirm", "possibly_outdated", "missing_source", "source_conflict")
 MAX_CONFIRM_ITEMS = 5
+WALLET_ANGLE_NOTE = (
+    "这条话题正在今日头条热榜上，读者面很广：开头就讲清楚这件事和普通读者的钱包、工作或生活成本有什么关系，"
+    "再亮出你的判断；少用行业术语，不要写成研报。不要用“对普通人来说”这类套话收尾。"
+)
 
 STEP_LABELS: dict[str, str] = {
     "project": "创建写作项目",
@@ -161,7 +166,14 @@ def run_quick_draft(
     result.project_id = int(proj["id"])
     step("project", "done")
 
-    if topic.get("source_url") and topic.get("content_status") not in ("fetched", "manual"):
+    title_only = topic.get("origin") == toutiao_hot_service.ORIGIN and topic.get("content_status") not in ("fetched", "manual")
+    if title_only:
+        step("content", "skipped", "头条热榜只有标题")
+        result.warnings.append(
+            "原文正文未获取：这是头条热榜话题，热榜只给标题、没有原文，本稿只基于标题写作。"
+            "发布前务必自己核对事实；也可以先到「高级工具 → 热点雷达」给这条热点补上原文再出稿。"
+        )
+    elif topic.get("source_url") and topic.get("content_status") not in ("fetched", "manual"):
         step("content", "running")
         try:
             res = radar_service.fetch_topic_content(int(hot_topic_id))
@@ -189,6 +201,8 @@ def run_quick_draft(
         if roundup
         else ""
     )
+    if toutiao_hot_service.heat_for_topic(topic, toutiao_hot_service.current_heat()):
+        roundup_note = (roundup_note + "\n" + WALLET_ANGLE_NOTE).strip()
 
     step("opinion", "running")
     if angle.strip():

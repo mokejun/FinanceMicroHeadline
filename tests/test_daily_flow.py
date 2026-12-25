@@ -119,6 +119,7 @@ def test_auto_refresh_interval(monkeypatch):
     assert today_service.needs_auto_refresh()
     monkeypatch.setattr(radar_service, "refresh_feeds", lambda **kw: radar_service.RadarRunResult())
     monkeypatch.setattr(sources_repo, "ensure_recommended_sources", lambda: 0)
+    monkeypatch.setattr(today_service.toutiao_hot_service, "capture", lambda **kw: today_service.toutiao_hot_service.CaptureResult())
     today_service.refresh_now()
     assert not today_service.needs_auto_refresh()
     assert today_service.needs_auto_refresh(now=datetime.now() + timedelta(hours=3))

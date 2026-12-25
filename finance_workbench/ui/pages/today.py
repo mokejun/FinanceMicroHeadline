@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from finance_workbench.services import today_service, topic_ai_analysis
+from finance_workbench.services import today_service, topic_ai_analysis, toutiao_hot_service
 from finance_workbench.ui.common import go_to
 
 TOP_N = 12
@@ -19,6 +19,7 @@ def _refresh(label: str) -> None:
         res = today_service.refresh_now()
     st.session_state["today_refresh_msg"] = (
         f"新增 {res.new} 条财经资讯，过滤非财经 {res.filtered} 条"
+        + "".join(f"；{n}" for n in res.notices if n.startswith("头条热榜"))
         + (f"；{len(res.errors)} 个源失败：" + "、".join(n for n, _ in res.errors) if res.errors else "")
     )
 
@@ -31,8 +32,14 @@ def _render_topic(topic: dict, rank: int) -> None:
             if topic.get("source_url"):
                 title = f"**{rank}. [{topic['title']}]({topic['source_url']})**"
             st.markdown(title)
-            demoted = {"券商评级简讯", "汇总早报"}
-            tags = " ".join(f":blue-badge[{r}]" for r in topic["today_reasons"] if r not in demoted)
+            demoted = {"券商评级简讯", "汇总早报", "头条热榜", "只有标题"}
+            tags = ""
+            if heat := topic.get("toutiao_heat"):
+                trend = f"·{heat['trend']}" if heat["trend"] else ""
+                tags += f":red-badge[头条热榜 {toutiao_hot_service.format_heat(heat['hot_value'])}{trend}] "
+            tags += " ".join(f":blue-badge[{r}]" for r in topic["today_reasons"] if r not in demoted)
+            if "只有标题" in topic["today_reasons"]:
+                tags += " :orange-badge[只有标题，无原文]"
             for d in ("汇总早报", "券商评级简讯"):
                 if d in topic["today_reasons"]:
                     tags += f" :gray-badge[{d}]"
@@ -85,10 +92,63 @@ def render() -> None:
             _refresh("正在抓取最新财经资讯…")
             st.rerun()
 
-    topics = today_service.ranked_topics(limit=TOP_N)
-    if not topics:
-        st.info("近三天还没有财经热点。点右上角「刷新」抓取，或到「高级工具 → 信息源配置」检查订阅源。")
+    picks_tab, heat_tab = st.tabs(["今日选题", "头条财经热度"])
+    with picks_tab:
+        topics = today_service.ranked_topics(limit=TOP_N)
+        if not topics:
+            st.info("近三天还没有财经热点。点右上角「刷新」抓取，或到「高级工具 → 信息源配置」检查订阅源。")
+        else:
+            st.caption(
+                "排序：正在头条热榜上的财经话题优先（热度越高越靠前），其次是单事件政策、宏观和产业动向；"
+                "早报拼盘与券商评级简讯靠后。热度是头条给出的话题热度，不是单篇文章的阅读量。"
+            )
+            for i, topic in enumerate(topics, start=1):
+                _render_topic(topic, i)
+    with heat_tab:
+        _render_heat()
+
+
+def _render_heat() -> None:
+    last = toutiao_hot_service.last_capture_at()
+    st.caption(
+        (f"头条热榜上次抓取：{last:%m-%d %H:%M}。" if last else "还没有抓取过头条热榜，点右上角「刷新」。")
+        + "应用开着时每小时自动抓一次；只保留政策、市场和民生钱包类财经话题，企业和人物动态已过滤。"
+    )
+    heat = [h for h in toutiao_hot_service.current_heat() if h["on_board"]]
+    if heat:
+        st.markdown("**现在在榜的财经话题**")
+        st.dataframe(
+            [
+                {"名次": h["rank"], "话题": h["title"], "热度": h["hot_value"], "趋势": h["trend"], "子领域": h["subfield"]}
+                for h in heat
+            ],
+            hide_index=True,
+            width="stretch",
+            column_config={"热度": st.column_config.NumberColumn(format="localized")},
+        )
+
+    days = st.segmented_control("统计范围", [7, 14, 30], default=7, format_func=lambda d: f"近 {d} 天")
+    stats = toutiao_hot_service.subfield_stats(days=int(days or 7))
+    if not stats["rows"]:
+        st.info("还没有积累到热榜数据。")
         return
-    st.caption("按写作价值排序：单事件政策、宏观和产业动向靠前，早报拼盘与券商评级简讯靠后。排序只依据本地规则，不代表平台推荐数据。")
-    for i, topic in enumerate(topics, start=1):
-        _render_topic(topic, i)
+    st.markdown("**哪些财经子领域更容易上热榜**")
+    st.caption(
+        f"基于近 {days} 天里 {stats['captures']} 次抓取（覆盖 {stats['days_covered']} 天）。每个话题按它的峰值热度只算一次。"
+        + ("数据不足一周时只能当参考，攒满一两周再看更准。" if stats["days_covered"] < 7 else "")
+    )
+    st.bar_chart(stats["rows"], x="子领域", y="峰值热度合计", horizontal=True, sort="-峰值热度合计")
+    st.dataframe(
+        stats["rows"],
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "峰值热度合计": st.column_config.NumberColumn(format="localized"),
+            "平均峰值热度": st.column_config.NumberColumn(format="localized"),
+        },
+    )
+    if dropped := toutiao_hot_service.dropped_today():
+        with st.expander(f"今天被过滤的企业/人物动态（{len(dropped)}）"):
+            st.caption("按你的设定不进选题。如果发现误杀了政策或市场类话题，告诉我调整规则。")
+            for t in dropped:
+                st.markdown(f"- {t}")
