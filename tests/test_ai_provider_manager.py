@@ -111,6 +111,27 @@ def test_openai_and_compatible_endpoints_and_adapter(monkeypatch):
     assert resp.usage.is_estimated is False
     assert captured["headers"]["Authorization"] == "Bearer sk-ds-testkey123456"
     assert captured["json"]["messages"][0] == {"role": "system", "content": "你是分析师"}
+    assert captured["json"]["thinking"] == {"type": "disabled"}
+
+
+def test_deepseek_thinking_param_dropped_when_rejected_and_not_sent_to_other_hosts(monkeypatch):
+    bodies = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        bodies.append(dict(json))
+        if "api.deepseek.com" in url and len(bodies) == 1:
+            return _mock_resp(400, {"error": {"message": "Unknown parameter: thinking"}})
+        return _mock_resp(200, {"choices": [{"message": {"content": "OK"}}]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    ds = OpenAICompatibleAdapter(base_url="https://api.deepseek.com", api_key="sk-ds-testkey123456")
+    assert ds.complete(AdapterChatRequest(model="deepseek-flash", prompt="x", max_tokens=16)).text == "OK"
+    assert bodies[0]["thinking"] == {"type": "disabled"} and "thinking" not in bodies[1]
+
+    bodies.clear()
+    other = OpenAICompatibleAdapter(base_url="https://dashscope.aliyuncs.com/compatible-mode/v1", api_key="sk-qw-test123456")
+    assert other.complete(AdapterChatRequest(model="qwen-plus", prompt="x", max_tokens=16)).text == "OK"
+    assert len(bodies) == 1 and "thinking" not in bodies[0]
 
 
 def test_gemini_adapter_uses_header_not_query_key(monkeypatch):
@@ -136,6 +157,22 @@ def test_gemini_adapter_uses_header_not_query_key(monkeypatch):
     assert captured["headers"]["x-goog-api-key"] == "AIzaSySecretGeminiKey123"
     assert captured["url"].endswith("/v1beta/models/gemini-2.5-flash:generateContent")
     assert resp.usage.total_tokens == 12
+
+
+def test_gemini_adapter_disables_thinking_and_retries_without_it_when_rejected(monkeypatch):
+    bodies = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        bodies.append(json["generationConfig"].get("thinkingConfig"))
+        if len(bodies) == 1:
+            return _mock_resp(400, {"error": {"message": "Budget 0 is invalid. This model only works in thinking mode."}})
+        return _mock_resp(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    adapter = GeminiAdapter(base_url="https://generativelanguage.googleapis.com", api_key="AIzaSySecretGeminiKey123")
+    resp = adapter.complete(AdapterChatRequest(model="gemini-3.5-pro", prompt="x", max_tokens=16))
+    assert resp.text == "OK"
+    assert bodies == [{"thinkingBudget": 0}, None]
 
 
 def test_custom_http_adapter_extracts_dot_path(monkeypatch):
@@ -316,3 +353,9 @@ def test_retry_fallback_task_routing_and_cost_accounting(monkeypatch):
     summary = ai_provider_repo.get_usage_summary()
     assert summary["fallback_calls"] >= 1
     assert summary["costs_by_currency"]["USD"] >= 0.75
+
+
+def test_optimizer_purpose_routes_to_expression_optimization():
+    from finance_workbench.models.ai_provider_repo import resolve_task_type
+
+    assert resolve_task_type("expression_optimize") == "expression_optimization"

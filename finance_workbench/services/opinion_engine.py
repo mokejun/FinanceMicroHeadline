@@ -31,11 +31,11 @@ SYSTEM_PROMPT = (
 OPINION_SCORE_DIMENSIONS: list[tuple[str, str, float]] = [
     ("independence", "独立性", 0.20),
     ("fact_basis", "事实依据", 0.20),
-    ("info_increment", "信息增量", 0.20),
+    ("info_increment", "信息增量", 0.15),
     ("logic_completeness", "逻辑完整性", 0.15),
     ("reader_resonance", "读者共鸣", 0.10),
-    ("industry_value", "产业研究价值", 0.10),
-    ("discussion_space", "讨论空间", 0.05),
+    ("industry_value", "产业研究价值", 0.05),
+    ("discussion_space", "讨论空间", 0.15),
 ]
 
 SCORE_DISCLAIMER = "评分仅作为内部 AI 辅助判断参考，不代表任何平台真实表现或推荐数据。"
@@ -205,7 +205,7 @@ def generate_opinions_for_project(
             prompt_name=extract_pname,
             prompt=extract_prompt,
             system=SYSTEM_PROMPT,
-            max_tokens=3600,
+            max_tokens=7500,
             expect=dict,
             client=client,
         )
@@ -283,7 +283,7 @@ def generate_opinions_for_project(
             prompt_name=score_pname,
             prompt=score_prompt,
             system=SYSTEM_PROMPT,
-            max_tokens=3000,
+            max_tokens=5000,
             expect=dict,
             client=score_client or client,
         )

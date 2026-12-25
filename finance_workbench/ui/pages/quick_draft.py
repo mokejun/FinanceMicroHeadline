@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from finance_workbench.models import hot_topics_repo, writing_studio_repo
-from finance_workbench.services import quick_draft_service, today_service
+from finance_workbench.services import quick_draft_jobs, quick_draft_service, today_service
 from finance_workbench.ui.common import go_to
 
 _AI_PICK = "让 AI 生成观点并自动选最好的"
@@ -39,12 +39,14 @@ def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
     art = writing_studio_repo.get_generated_article(res.article_id) if res.article_id else None
     if art is None:
         return
+    model_tag = f"｜写稿模型：{art['model_name']}" if art.get("model_name") else ""
     st.success(
         f"出稿完成：初稿 v{res.draft_version_no}"
         + (f"，自动修复后 v{res.final_version_no}" if res.final_version_no != res.draft_version_no else "")
+        + model_tag
     )
     for w in res.warnings:
-        if w.startswith(("自动修复", "原文正文未获取", "AI 写稿")):
+        if w.startswith(("自动修复", "原文正文未获取", "AI 写稿", "写稿主模型", "观点生成失败")):
             st.warning(w)
     if res.confirm_items:
         with st.container(border=True):
@@ -56,6 +58,19 @@ def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
 
     st.subheader(art["title"])
     st.write(art["content"])
+
+    if res.opinion_report:
+        failed = [x for x in res.opinion_report if x.startswith("✗")]
+        with st.expander(
+            "观点自检：" + ("基本条件都满足" if not failed else f"{len(failed)} 项没达标，建议在定稿页手动改"),
+            expanded=bool(failed),
+        ):
+            for line in res.opinion_report:
+                st.markdown(f"- {line}")
+            st.caption(
+                "按头条观点类内容的基本条件做规则检查（个人表达、开头亮观点、观点浓度、行文自然）。"
+                "观点浓度是按句子粗估的；论点是否鲜明、能否被反驳，还要你自己读一遍判断。"
+            )
 
     if st.button("去定稿发布", type="primary"):
         go_to("finalize", fp_article_id=int(res.article_id))
@@ -78,6 +93,8 @@ def render() -> None:
         return
     if topic.get("summary"):
         st.caption(topic["summary"][:200])
+    if today_service.is_roundup_topic(topic["title"], topic.get("summary", "")):
+        st.info("这条属于「汇总早报」（拼了多条不相关的简讯）。更建议选单事件新闻；若继续出稿，系统只会挑其中最重要的一件事展开，不会把多条简讯硬拼在一起。")
 
     angles = today_service.latest_angles(int(topic["id"]))
     angle_options = [_AI_PICK, *[a.get("core_view") or a.get("title", "") for a in angles[:3]], _CUSTOM]
@@ -108,29 +125,46 @@ def render() -> None:
     with c3:
         auto_fix = st.toggle("自动修复问题", value=True, help="关闭后只出初稿和核查结果；开启时初稿仍保留为版本 1")
 
-    if st.button("开始出稿", type="primary", disabled=(choice == _CUSTOM and not angle.strip())):
-        with st.status("正在出稿，大约需要 1–3 分钟…", expanded=True) as status:
-            def progress(label: str, state: str) -> None:
-                if state == "running":
-                    status.update(label=f"{label}…")
-                    st.write(f"{label}…")
+    running = quick_draft_jobs.running_job()
+    if st.button(
+        "开始出稿",
+        type="primary",
+        disabled=running is not None or (choice == _CUSTOM and not angle.strip()),
+        help="已有稿件在生成中，请等它完成" if running else None,
+    ):
+        quick_draft_jobs.start_job(
+            int(topic["id"]), angle=angle, article_type=article_type, length_preset=length, auto_fix=auto_fix
+        )
+        st.rerun()
 
-            try:
-                res = quick_draft_service.run_quick_draft(
-                    int(topic["id"]),
-                    angle=angle,
-                    article_type=article_type,
-                    length_preset=length,
-                    auto_fix=auto_fix,
-                    progress=progress,
-                )
-                status.update(label="出稿完成", state="complete", expanded=False)
-                st.session_state["qd_last_result"] = res
-                st.session_state["qd_last_topic"] = int(topic["id"])
-            except quick_draft_service.QuickDraftError as exc:
-                status.update(label="出稿失败", state="error")
-                st.error(str(exc))
+    st.divider()
+    _render_job_panel()
 
-    res = st.session_state.get("qd_last_result")
-    if res is not None and res.ok and st.session_state.get("qd_last_topic") == int(topic["id"]):
-        _show_result(res)
+
+@st.fragment(run_every="2s")
+def _running_panel() -> None:
+    job = quick_draft_jobs.running_job()
+    if job is None:
+        st.rerun()
+        return
+    with st.container(border=True):
+        st.markdown(f"**正在出稿：{job.topic_title}**")
+        st.write(f"当前步骤：{job.current_step}…（已用 {job.elapsed_seconds} 秒，通常 2–4 分钟）")
+        if job.finished_steps:
+            st.caption("已完成：" + " → ".join(job.finished_steps))
+        st.caption("后台运行中，可以切到其他页面或关掉浏览器，回来这里就能看到结果。")
+
+
+def _render_job_panel() -> None:
+    if quick_draft_jobs.running_job() is not None:
+        _running_panel()
+        return
+    job = quick_draft_jobs.latest_job()
+    if job is None:
+        return
+    if job.status == "failed":
+        st.error(f"「{job.topic_title}」出稿失败：{job.error}")
+        return
+    if job.result is not None and job.result.ok:
+        st.caption(f"最近一次出稿：{job.topic_title}（用时 {job.elapsed_seconds} 秒）")
+        _show_result(job.result)

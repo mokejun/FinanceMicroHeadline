@@ -118,3 +118,11 @@ def test_comprehensive_fact_check_works_offline_without_api_key(fcp_workspace):
     st_set = {c["status"] for c in rec["fact_claims"]}
     assert "missing_source" in st_set
     assert "author_opinion" in st_set
+
+
+def test_number_coverage_treats_unit_synonyms_as_same_number():
+    norm = fact_check_service._normalize_number_units
+    ref = norm("压榨量预计将达到6640万公吨，较预估的6,370万公吨增长4.2％。")
+    stmt = norm("压榨量达到6640万吨，比预估的6370万吨增长4.2%")
+    nums = fact_check_service._CONCRETE_NUM_RE.findall(stmt) + fact_check_service._ANY_DECIMAL_OR_NUM_RE.findall(stmt)
+    assert nums and all(n in ref for n in nums)

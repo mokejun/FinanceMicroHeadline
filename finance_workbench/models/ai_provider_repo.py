@@ -72,6 +72,7 @@ PURPOSE_TO_TASK_TYPE: dict[str, str] = {
     "micro_headline_rewrite": "micro_headline_writing",
     "article_optimization": "expression_optimization",
     "expression_optimization": "expression_optimization",
+    "expression_optimize": "expression_optimization",
     "ai_style_check": "expression_optimization",
     "empathy_check": "article_quality_check",
     "deep_article_writing": "deep_article_writing",

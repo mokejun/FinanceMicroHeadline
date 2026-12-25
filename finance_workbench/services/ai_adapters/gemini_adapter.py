@@ -71,20 +71,29 @@ class GeminiAdapter(ProviderAdapter):
                 "parts": [{"text": request.system}],
             }
 
-        try:
-            resp = requests.post(
-                url,
-                headers=self._headers(request.extra_headers),
-                json=payload,
-                timeout=request.timeout or self.timeout,
-            )
-        except requests.Timeout as exc:
-            raise AdapterError("Gemini 请求超时，请检查网络连接。", retriable=True) from exc
-        except requests.RequestException as exc:
-            raise AdapterError(
-                f"无法连接 Gemini 服务：{redact_secrets(str(exc), [self.api_key])[:200]}",
-                retriable=True,
-            ) from exc
+        def _post(body: dict):
+            try:
+                return requests.post(
+                    url,
+                    headers=self._headers(request.extra_headers),
+                    json=body,
+                    timeout=request.timeout or self.timeout,
+                )
+            except requests.Timeout as exc:
+                raise AdapterError("Gemini 请求超时，请检查网络连接。", retriable=True) from exc
+            except requests.RequestException as exc:
+                raise AdapterError(
+                    f"无法连接 Gemini 服务：{redact_secrets(str(exc), [self.api_key])[:200]}",
+                    retriable=True,
+                ) from exc
+
+        # Gemini 3 系列默认开启"思考"，思考 token 会占用 maxOutputTokens，长 JSON 会被截断。
+        # 本应用的任务都是按固定格式输出，默认关闭思考；个别模型不允许关闭时自动去掉该参数重试。
+        payload["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+        resp = _post(payload)
+        if resp.status_code == 400 and "thinking" in (resp.text or "").lower():
+            payload["generationConfig"].pop("thinkingConfig", None)
+            resp = _post(payload)
 
         if resp.status_code >= 400:
             detail = ""

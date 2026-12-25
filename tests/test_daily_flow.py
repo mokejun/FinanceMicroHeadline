@@ -76,10 +76,37 @@ def test_sina_roll_adapter_parses_json(monkeypatch):
 
 def test_ranking_puts_policy_above_broker_rating_notes():
     hot_topics_repo.create_hot_topic(title="某券商：维持买入评级 目标价12元", source_url="https://e.com/r", published_at=_ts(1))
+    hot_topics_repo.create_hot_topic(
+        title="12月25日隔夜要闻：美股收涨 油价持稳 铝价跌 以色列据称正筹划对伊军事行动",
+        summary="芯片 出口 关税 利率 AI 半导体",
+        source_url="https://e.com/roundup",
+        published_at=_ts(0.5),
+    )
     hot_topics_repo.create_hot_topic(title="国务院发布关于新能源汽车产业的新政策", source_url="https://e.com/p", published_at=_ts(1))
     ranked = today_service.ranked_topics(limit=5)
     assert ranked[0]["title"].startswith("国务院")
-    assert "券商评级简讯" in ranked[-1]["today_reasons"]
+    reasons_by_title = {r["title"]: r["today_reasons"] for r in ranked}
+    assert "券商评级简讯" in reasons_by_title["某券商：维持买入评级 目标价12元"]
+    assert "汇总早报" in reasons_by_title["12月25日隔夜要闻：美股收涨 油价持稳 铝价跌 以色列据称正筹划对伊军事行动"]
+    assert ranked[-1]["title"].startswith("12月25日隔夜要闻")
+
+
+def test_page_fetcher_extracts_article_body_without_portal_nav():
+    from finance_workbench.services import page_fetcher
+
+    body = "12月24日中国人民银行与中国证监会举行会谈，深入讨论完善资本市场稳市机制与流动性保障安排。" * 4
+    html = (
+        "<html><head><title>稳市机制</title></head><body>"
+        "<div class='topnav'>新浪首页 新闻 体育 财经 娱乐 星座 佛学 游戏 登录 注册</div>"
+        f"<div class='article' id='artibody'><img src='a.jpg'><p>{body}</p><p>海量资讯、精准解读，尽在新浪财经APP</p></div>"
+        "<div class='sidebar'>VIP课程推荐 朗高科技 301685 董明珠还能为格力奋战多久</div>"
+        "</body></html>"
+    )
+    extracted = page_fetcher.extract_page(html)
+    assert "中国人民银行与中国证监会" in extracted["text"]
+    assert "佛学" not in extracted["text"]
+    assert "朗高科技" not in extracted["text"]
+    assert "尽在新浪财经APP" not in extracted["text"]
 
 
 def test_same_story_groups_reworded_titles_only():
@@ -105,9 +132,11 @@ class _WriterClient:
 
     def __init__(self):
         self.calls = 0
+        self.prompts: list[str] = []
 
     def complete(self, prompt, *, system=None, max_tokens=4096):
         self.calls += 1
+        self.prompts.append(prompt)
         if self.calls == 1:
             return json.dumps(
                 {
@@ -139,6 +168,38 @@ def test_quick_draft_produces_article_and_keeps_first_version():
     assert min(int(v["version_no"]) for v in versions) == res.draft_version_no
     assert "AI 写初稿" in steps
     assert writing_studio_repo.get_project(res.project_id)["personal_viewpoint"] == "降准对中小银行负债端更有意义"
+    # 初稿没有第一人称判断、首段是新闻式开头：观点自检的问题要交给自动修复，并在结果里如实列出
+    assert any("全文缺少作者第一人称的主观判断" in p for p in client.prompts)
+    assert any(line.startswith("✗ 个人表达") for line in res.opinion_report)
+    # 观点稿不再按 AI 腔/逻辑检查改写，这两个检查也就不调用模型
+    assert not any("AI腔与模板化表达风格诊断" in p or "逻辑严密性" in p for p in client.prompts)
+
+
+class _BloatingFixClient(_WriterClient):
+    """初稿正常，自动修复却把正文改成一大堆对冲说法。"""
+
+    def complete(self, prompt, *, system=None, max_tokens=4096):
+        if "修改前原稿" in prompt:
+            self.prompts.append(prompt)
+            hedges = "当然，这未必成立，可能并非如此，恐怕还要看情况，前提是不出意外，也许不宜下结论。"
+            return json.dumps(
+                {"revised_title": "降准之后", "revised_content": "我认为降准利好中小银行。\n\n" + hedges * 3},
+                ensure_ascii=False,
+            )
+        return super().complete(prompt, system=system, max_tokens=max_tokens)
+
+
+def test_quick_draft_restores_draft_when_fix_makes_it_worse():
+    topic_id, _ = hot_topics_repo.create_hot_topic(title="央行宣布降准0.5个百分点", published_at=_ts(1))
+    client = _BloatingFixClient()
+    res = quick_draft_service.run_quick_draft(topic_id, angle="降准对中小银行负债端更有意义", client=client)
+    art = writing_studio_repo.get_generated_article(res.article_id)
+    draft = next(
+        v for v in writing_studio_repo.list_article_versions(res.article_id) if int(v["version_no"]) == res.draft_version_no
+    )
+    assert art["content"] == draft["content"]
+    assert res.final_version_no == res.draft_version_no + 2  # 修复版和恢复版都留在历史里
+    assert any("已恢复为 AI 初稿" in w for w in res.warnings)
 
 
 class _OptimizerClient:
@@ -184,6 +245,43 @@ def test_quick_draft_requires_ai_and_micro_type():
         quick_draft_service.run_quick_draft(topic_id, article_type="deep_article", client=_WriterClient())
     with pytest.raises(quick_draft_service.QuickDraftError, match="没有可用的 AI 模型"):
         quick_draft_service.run_quick_draft(topic_id)
+
+
+def test_quick_draft_job_runs_in_background_and_only_one_at_a_time(monkeypatch):
+    import threading
+
+    from finance_workbench.services import quick_draft_jobs
+
+    gate = threading.Event()
+    real_run = quick_draft_service.run_quick_draft
+
+    def slow_run(topic_id, **kwargs):
+        gate.wait(5)
+        return real_run(topic_id, client=_WriterClient(), **kwargs)
+
+    monkeypatch.setattr(quick_draft_service, "run_quick_draft", slow_run)
+    topic_id, _ = hot_topics_repo.create_hot_topic(title="央行宣布降准0.5个百分点", published_at=_ts(1))
+    other_id, _ = hot_topics_repo.create_hot_topic(title="财政部发布专项债新规", published_at=_ts(1))
+
+    job = quick_draft_jobs.start_job(topic_id, angle="降准对中小银行负债端更有意义")
+    assert quick_draft_jobs.running_job() is job
+    assert quick_draft_jobs.start_job(other_id) is job
+
+    gate.set()
+    done = quick_draft_jobs.wait(job.id, timeout=30)
+    assert done.status == "done" and done.result.ok
+    assert "AI 写初稿" in done.finished_steps
+    assert quick_draft_jobs.running_job() is None
+    assert quick_draft_jobs.latest_job() is job
+
+
+def test_quick_draft_job_records_failure():
+    from finance_workbench.services import quick_draft_jobs
+
+    topic_id, _ = hot_topics_repo.create_hot_topic(title="央行宣布降准", published_at=_ts(1))
+    job = quick_draft_jobs.start_job(topic_id, article_type="deep_article")
+    done = quick_draft_jobs.wait(job.id, timeout=10)
+    assert done.status == "failed" and "深度文章" in done.error
 
 
 def test_build_confirm_items_only_lists_unsupported_claims():

@@ -16,7 +16,26 @@ DEFAULT_TIMEOUT = 20
 MAX_CONTENT_CHARS = 12000
 
 _SKIP_TAGS = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "template"}
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 _BLOCK_TAGS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article"}
+_ARTICLE_IDS = {"artibody", "js_content", "contentbody", "article-body", "article_body", "mp-editor"}
+_ARTICLE_CLASSES = {"artibody", "left_zw", "post_body", "article-body", "rich_media_content", "detail-body", "TRS_Editor"}
+_TAIL_NOISE_PREFIXES = (
+    "海量资讯、精准解读，尽在新浪财经APP",
+    "打开新浪新闻 看更多视频",
+    "扫描二维码关注",
+)
+
+
+def _is_article_container(tag: str, attrs) -> bool:
+    if tag == "article":
+        return True
+    attr_map = {str(k).lower(): str(v or "") for k, v in attrs}
+    el_id = attr_map.get("id", "").strip().lower()
+    if el_id in _ARTICLE_IDS:
+        return True
+    classes = {c.strip() for c in attr_map.get("class", "").split() if c.strip()}
+    return bool(classes & _ARTICLE_CLASSES)
 
 
 class PageFetchError(Exception):
@@ -28,8 +47,10 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.title_parts: list[str] = []
         self.text_parts: list[str] = []
+        self.article_parts: list[str] = []
         self._in_title = False
         self._skip_depth = 0
+        self._article_stack: list[str] = []
         self._meta: dict[str, str] = {}
 
     def handle_starttag(self, tag: str, attrs) -> None:
@@ -43,8 +64,16 @@ class _TextExtractor(HTMLParser):
             key = (attr.get("property") or attr.get("name") or "").lower()
             if key in ("og:title", "article:published_time", "og:article:published_time", "publishdate", "pubdate"):
                 self._meta.setdefault(key, attr.get("content", ""))
-        elif tag in _BLOCK_TAGS:
-            self.text_parts.append("\n")
+        else:
+            if tag not in _VOID_TAGS:
+                if self._article_stack:
+                    self._article_stack.append(tag)
+                elif self._skip_depth == 0 and _is_article_container(tag, attrs):
+                    self._article_stack.append(tag)
+            if tag in _BLOCK_TAGS:
+                self.text_parts.append("\n")
+                if self._article_stack:
+                    self.article_parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
@@ -52,14 +81,24 @@ class _TextExtractor(HTMLParser):
             self._in_title = False
         elif tag in _SKIP_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
-        elif tag in _BLOCK_TAGS:
-            self.text_parts.append("\n")
+        else:
+            if tag in _BLOCK_TAGS:
+                self.text_parts.append("\n")
+                if self._article_stack:
+                    self.article_parts.append("\n")
+            if tag not in _VOID_TAGS and tag in self._article_stack:
+                while self._article_stack:
+                    popped = self._article_stack.pop()
+                    if popped == tag:
+                        break
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.title_parts.append(data)
         elif self._skip_depth == 0:
             self.text_parts.append(data)
+            if self._article_stack:
+                self.article_parts.append(data)
 
     def title(self) -> str:
         title = _clean(self._meta.get("og:title") or "".join(self.title_parts))
@@ -68,15 +107,21 @@ class _TextExtractor(HTMLParser):
     def meta(self) -> dict[str, str]:
         return self._meta
 
-    def text(self) -> str:
-        lines = [_clean(line) for line in "".join(self.text_parts).splitlines()]
-        lines = [line for line in lines if line]
-        # 去掉连续重复行
+    @staticmethod
+    def _join_lines(parts: list[str]) -> str:
+        lines = [_clean(line) for line in "".join(parts).splitlines()]
+        lines = [line for line in lines if line and not line.startswith(_TAIL_NOISE_PREFIXES)]
         deduped: list[str] = []
         for line in lines:
             if not deduped or deduped[-1] != line:
                 deduped.append(line)
         return "\n".join(deduped)
+
+    def text(self) -> str:
+        article_text = self._join_lines(self.article_parts)
+        if len(article_text) >= 120:
+            return article_text
+        return self._join_lines(self.text_parts)
 
 
 def _clean(value: str) -> str:

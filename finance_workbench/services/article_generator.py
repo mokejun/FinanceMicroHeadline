@@ -25,8 +25,13 @@ from finance_workbench.services import (
 from finance_workbench.services.ai_json import AIOutputError
 
 MICRO_SYSTEM_PROMPT = (
-    "你是成熟克制的中文财经微头条创作者。只引用已给定素材中的事实，严禁编造数据与公司订单业绩，"
-    "严禁输出股票买卖建议，拒绝套话排比与明显 AI 腔。只输出合法 JSON。"
+    "你是懂行的中文财经微头条作者，写给普通投资者和职场人看，要求说人话、讲清具体利害关系。"
+    "【单主线铁律】一篇微头条只讲透一件事、一个核心判断；若素材是早报/综述或含多条无关简讯，"
+    "只取与核心观点直接相关的那一条事实展开，其余无关简讯一律丢弃，严禁把几件不相干的事硬扯在一起，"
+    "也严禁在文末硬挂无关新闻的免责声明。"
+    "【事实与合规】只引用素材中已有的事实，严禁编造数据与公司订单业绩，严禁输出股票买卖建议。"
+    "【文风禁令】严禁写『我的判断很直接：A是X变量不是Y变量』『实际机制并不复杂』『提供了一个观察样本』"
+    "『在预期结构上』这类端着的研报黑话、翻译腔和AI套话。只输出合法 JSON。"
 )
 
 DEEP_SYSTEM_PROMPT = (
@@ -183,7 +188,7 @@ def generate_micro_headlines(
             prompt_name=pname,
             prompt=rendered,
             system=MICRO_SYSTEM_PROMPT,
-            max_tokens=4500,
+            max_tokens=7500,
             expect=dict,
             client=client,
         )

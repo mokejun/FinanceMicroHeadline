@@ -132,6 +132,18 @@ _OPINION_MARKERS: tuple[str, ...] = (
 
 _CONCRETE_NUM_RE = re.compile(r"\d+(?:\.\d+)?(?:%|亿元|万元|亿美元|万亿|元/Wh|元/W|元/吨|GW|GWh|万吨|万片|倍)")
 _ANY_DECIMAL_OR_NUM_RE = re.compile(r"\d+\.\d+|\d{2,}")
+_UNIT_SYNONYMS = (("公吨", "吨"), ("％", "%"), ("亿美金", "亿美元"))
+_THOUSANDS_SEP_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
+
+def _normalize_number_units(text: str) -> str:
+    """把同义单位和千分位写法统一，避免“6370万公吨”与“6370万吨”被当成不同数字。"""
+    out = _THOUSANDS_SEP_RE.sub("", text or "")
+    for src, dst in _UNIT_SYNONYMS:
+        out = out.replace(src, dst)
+    return out
+
+
 _STOCK_CODE_RE = re.compile(r"\b(?:60\d{4}|00\d{4}|30\d{4}|688\d{3}|8\d{5}|43\d{4})\b")
 _YEAR_RE = re.compile(r"(201\d|202[0-6])年")
 _PRESENT_TENSE_WORDS = ("目前", "当前", "今年", "眼下", "如今", "最新")
@@ -688,8 +700,10 @@ def run_comprehensive_fact_check(
                 mod_reason = "当前无任何已关联参考材料，严禁标为已有可靠来源支持"
                 rec_fix = rec_fix or "补充权威来源或删除确定性事实断言"
             else:
-                nums_in_stmt = _CONCRETE_NUM_RE.findall(stmt) + _ANY_DECIMAL_OR_NUM_RE.findall(stmt)
-                if any(n not in raw_ref for n in nums_in_stmt):
+                norm_stmt = _normalize_number_units(stmt)
+                norm_ref = _normalize_number_units(raw_ref)
+                nums_in_stmt = _CONCRETE_NUM_RE.findall(norm_stmt) + _ANY_DECIMAL_OR_NUM_RE.findall(norm_stmt)
+                if any(n not in norm_ref for n in nums_in_stmt):
                     st_v4 = "need_user_confirm"
                     mod_reason = (mod_reason + "；句中含有已有素材未覆盖的具体数字，已降级为需要用户进一步确认").strip("；")
                     rec_fix = rec_fix or "人工核对原始公告或统计出处"
@@ -939,8 +953,10 @@ def run_fact_check(
                 st = "unproven"
                 evidence = "当前项目未关联任何事实素材（仅匹配到本地公司基础卡片），事件与行业数据无法证明。"
             else:
-                nums_in_stmt = _CONCRETE_NUM_RE.findall(stmt) + _ANY_DECIMAL_OR_NUM_RE.findall(stmt)
-                if any(n not in raw_ref for n in nums_in_stmt):
+                norm_stmt = _normalize_number_units(stmt)
+                norm_ref = _normalize_number_units(raw_ref)
+                nums_in_stmt = _CONCRETE_NUM_RE.findall(norm_stmt) + _ANY_DECIMAL_OR_NUM_RE.findall(norm_stmt)
+                if any(n not in norm_ref for n in nums_in_stmt):
                     st = "need_verify"
                     evidence = (evidence + "；该句包含关联素材未出现的具体数字，已降级为需要进一步核实").strip("；")
         st_v4 = _V3_TO_V4_STATUS[st]

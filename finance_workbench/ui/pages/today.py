@@ -11,7 +11,6 @@ TOP_N = 12
 
 
 def _go_draft(topic_id: int, angle: str = "") -> None:
-    st.session_state.pop("qd_last_result", None)
     go_to("quick_draft", qd_topic_id=int(topic_id), qd_angle=angle)
 
 
@@ -32,9 +31,11 @@ def _render_topic(topic: dict, rank: int) -> None:
             if topic.get("source_url"):
                 title = f"**{rank}. [{topic['title']}]({topic['source_url']})**"
             st.markdown(title)
-            tags = " ".join(f":blue-badge[{r}]" for r in topic["today_reasons"] if r != "券商评级简讯")
-            if "券商评级简讯" in topic["today_reasons"]:
-                tags += " :gray-badge[券商评级简讯]"
+            demoted = {"券商评级简讯", "汇总早报"}
+            tags = " ".join(f":blue-badge[{r}]" for r in topic["today_reasons"] if r not in demoted)
+            for d in ("汇总早报", "券商评级简讯"):
+                if d in topic["today_reasons"]:
+                    tags += f" :gray-badge[{d}]"
             meta = f"{topic.get('source_name') or '未知来源'} · {topic.get('published_at') or topic.get('collected_at', '')[:16]}"
             st.caption(f"{meta}　{tags}")
             if topic.get("summary"):
@@ -88,6 +89,6 @@ def render() -> None:
     if not topics:
         st.info("近三天还没有财经热点。点右上角「刷新」抓取，或到「高级工具 → 信息源配置」检查订阅源。")
         return
-    st.caption("按写作价值排序：政策、宏观和产业动向靠前，券商评级简讯靠后。排序只依据本地规则，不代表平台推荐数据。")
+    st.caption("按写作价值排序：单事件政策、宏观和产业动向靠前，早报拼盘与券商评级简讯靠后。排序只依据本地规则，不代表平台推荐数据。")
     for i, topic in enumerate(topics, start=1):
         _render_topic(topic, i)

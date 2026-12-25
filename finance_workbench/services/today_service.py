@@ -26,6 +26,18 @@ INDUSTRY_SIGNAL_WORDS: tuple[str, ...] = (
     "AI", "芯片", "半导体", "新能源", "储能", "锂电", "光伏", "机器人", "汽车", "算力",
 )
 _BROKER_NOTE_RE = re.compile(r"维持.{0,6}评级|目标价|(买入|增持|中性|推荐|跑赢行业)评级|首次覆盖|给予.{0,6}评级")
+_ROUNDUP_TITLE_RE = re.compile(
+    r"隔夜要闻|外盘头条|财经早报|早间要闻|午间要闻|晚间要闻|[早晚]报[：:|｜_\s]|盘前必读|股海导航|公告与交易提示|昨夜今晨|一文读懂昨夜"
+)
+
+
+def is_roundup_topic(title: str, summary: str = "") -> bool:
+    """判断是否为『隔夜要闻 / 外盘头条 / 早报 / 公告提示』等多条无关简讯拼盘帖。"""
+    if _ROUNDUP_TITLE_RE.search(title or ""):
+        return True
+    if "全球财经媒体昨夜今晨共同关注的头条新闻主要有" in (summary or ""):
+        return True
+    return False
 
 
 def last_refresh_at() -> datetime | None:
@@ -66,23 +78,31 @@ def refresh_now(*, adapter_factory=None) -> radar_service.RadarRunResult:
 
 def score_topic(topic: dict, *, now: datetime | None = None) -> tuple[float, list[str]]:
     """返回 (写作价值分, 理由标签)。分数只用于排序，不代表任何平台推荐数据。"""
-    text = f"{topic.get('title', '')} {topic.get('summary', '')}"
+    title = topic.get("title", "") or ""
+    summary = topic.get("summary", "") or ""
+    text = f"{title} {summary}"
     score, reasons = 50.0, []
+    roundup = is_roundup_topic(title, summary)
+    if roundup:
+        # 汇总早报把十几条不相关标题拼在一起，不适合直接当单篇微头条选题，也不应靠堆关键词刷高分
+        score -= 45
+        reasons.append("汇总早报")
     if _BROKER_NOTE_RE.search(text):
         score -= 35
         reasons.append("券商评级简讯")
-    policy_hits = [w for w in POLICY_MACRO_WORDS if w in text]
-    if policy_hits:
-        score += min(24, 8 * len(policy_hits))
-        reasons.append("政策/宏观")
-    industry_hits = [w for w in INDUSTRY_SIGNAL_WORDS if w in text]
-    if industry_hits:
-        score += min(18, 6 * len(industry_hits))
-        reasons.append("产业动向")
-    if topic.get("industries"):
-        score += 6
-    if re.search(r"\d", topic.get("title", "")):
-        score += 4
+    if not roundup:
+        policy_hits = [w for w in POLICY_MACRO_WORDS if w in text]
+        if policy_hits:
+            score += min(24, 8 * len(policy_hits))
+            reasons.append("政策/宏观")
+        industry_hits = [w for w in INDUSTRY_SIGNAL_WORDS if w in text]
+        if industry_hits:
+            score += min(18, 6 * len(industry_hits))
+            reasons.append("产业动向")
+        if topic.get("industries"):
+            score += 6
+        if re.search(r"\d", title):
+            score += 4
     if topic.get("is_favorite"):
         score += 10
         reasons.append("已收藏")

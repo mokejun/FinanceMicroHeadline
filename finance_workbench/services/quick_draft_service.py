@@ -19,11 +19,14 @@ from finance_workbench.services import (
     fact_check_service,
     logic_empathy_checks,
     material_integrator,
+    opinion_checks,
     opinion_engine,
     quality_diagnosis_engine,
     radar_service,
     title_style_checks,
+    today_service,
 )
+from finance_workbench.services.ai_provider_manager import AIProviderManager
 
 logger = get_logger(__name__)
 
@@ -56,6 +59,7 @@ class QuickDraftResult:
     confirm_items: list[str] = field(default_factory=list)
     change_notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    opinion_report: list[str] = field(default_factory=list)
     steps: list[tuple[str, str, str]] = field(default_factory=list)
 
     @property
@@ -174,26 +178,48 @@ def run_quick_draft(
         step("materials", "failed", str(exc))
         result.warnings.append(f"素材整理不完整：{exc}")
 
+    roundup = today_service.is_roundup_topic(topic["title"], topic.get("summary", ""))
+    roundup_note = (
+        "注意：原始热点是一条含多条无关简讯的汇总早报，全文只准围绕当前选定的单一具体事件写透，"
+        "早报中的其他无关简讯（含汇总标题里的其他事项）一律只字不提，更不要在结尾硬挂无关简讯免责。"
+        if roundup
+        else ""
+    )
+
     step("opinion", "running")
     if angle.strip():
         writing_studio_repo.update_project(result.project_id, personal_viewpoint=angle.strip())
         step("opinion", "done", "使用所选写作角度")
     else:
         try:
-            ops = opinion_engine.generate_opinions_for_project(result.project_id, client=client)
+            ops = opinion_engine.generate_opinions_for_project(
+                result.project_id, user_notes=roundup_note, client=client
+            )
             if ops["opinions"]:
-                writing_studio_repo.select_opinion(result.project_id, int(ops["opinions"][0]["id"]))
+                top_op = ops["opinions"][0]
+                writing_studio_repo.select_opinion(result.project_id, int(top_op["id"]))
+                if roundup and (top_op.get("title") or "").strip():
+                    writing_studio_repo.update_project(result.project_id, title=top_op["title"].strip())
             result.warnings.extend(ops.get("warnings") or [])
             step("opinion", "done")
         except Exception as exc:  # noqa: BLE001
             logger.warning("quick draft opinion failed: %s", exc)
             step("opinion", "failed", str(exc))
-            result.warnings.append(f"观点生成失败，已改为围绕热点主题直接写作：{exc}")
+            result.warnings.append(f"观点生成失败，已改为围绕单一核心事件直接写作：{exc}")
+
+    expected_writer = ""
+    if client is None:
+        primary, _, _ = AIProviderManager().resolve_models_for_task("micro_headline_writing")
+        expected_writer = (primary or {}).get("model_name") or ""
 
     step("draft", "running")
     try:
         gen = article_generator.generate_micro_headlines(
-            result.project_id, single_variant="A", allow_theme_fallback=True, client=client
+            result.project_id,
+            single_variant="A",
+            extra_instructions=roundup_note,
+            allow_theme_fallback=True,
+            client=client,
         )
     except Exception as exc:  # noqa: BLE001
         step("draft", "failed", str(exc))
@@ -202,7 +228,12 @@ def run_quick_draft(
     result.article_id = int(art["id"])
     result.draft_version_no = int(art.get("version_no") or 1)
     result.final_version_no = result.draft_version_no
-    step("draft", "done")
+    actual_writer = art.get("model_name") or ""
+    if expected_writer and actual_writer and expected_writer != actual_writer:
+        result.warnings.append(
+            f"写稿主模型（{expected_writer}）触发限额或连接异常，本次已自动回退由 {actual_writer} 生成。"
+        )
+    step("draft", "done", actual_writer)
 
     fact_rec = style_rec = logic_rec = None
     step("checks", "running")
@@ -211,31 +242,63 @@ def run_quick_draft(
     except Exception as exc:  # noqa: BLE001
         result.warnings.append(f"事实核查未完成：{exc}")
     current = writing_studio_repo.get_generated_article(result.article_id) or art
-    try:
-        style_rec = title_style_checks.run_ai_style_expression_check(current, client=client, persist=True)
-    except Exception as exc:  # noqa: BLE001
-        result.warnings.append(f"AI 腔检查未完成：{exc}")
-    try:
-        logic_rec = logic_empathy_checks.run_logic_and_readability_check(current, client=client, persist=True)
-    except Exception as exc:  # noqa: BLE001
-        result.warnings.append(f"逻辑检查未完成：{exc}")
+    # 观点稿按 AI 腔/逻辑检查改写会越改越长、立场越改越虚，只修缺出处的句子和观点自检没过的项
+    check_opinion = article_type == "viewpoint_micro"
+    if not check_opinion:
+        try:
+            style_rec = title_style_checks.run_ai_style_expression_check(current, client=client, persist=True)
+        except Exception as exc:  # noqa: BLE001
+            result.warnings.append(f"AI 腔检查未完成：{exc}")
+        try:
+            logic_rec = logic_empathy_checks.run_logic_and_readability_check(current, client=client, persist=True)
+        except Exception as exc:  # noqa: BLE001
+            result.warnings.append(f"逻辑检查未完成：{exc}")
     step("checks", "done")
 
     final_fact = fact_rec
     manual_confirm: list[str] = []
     issues = _issues_for_optimizer(fact_rec, style_rec, logic_rec)
+    fix_kwargs: dict[str, Any] = {"mode": "auto_fix_all"}
+    if check_opinion:
+        draft_report = opinion_checks.check_opinion_quality(current.get("title", ""), current.get("content", ""))
+        issues = (draft_report.issues + issues)[:12]
+        fix_kwargs = {"mode": "selected_issues", "actions": ["add_fact_support"]}
     if auto_fix and issues:
         step("optimize", "running")
         before = writing_studio_repo.get_generated_article(result.article_id) or art
         try:
             opt = article_optimizer_service.run_targeted_optimization(
-                result.article_id, mode="auto_fix_all", selected_issues=issues, client=client
+                result.article_id,
+                **fix_kwargs,
+                selected_issues=issues,
+                custom_instruction=roundup_note,
+                client=client,
             )
             after = opt.get("article") or {}
             changed = (after.get("content") or "").strip() != (before.get("content") or "").strip() or (
                 after.get("title") or ""
             ) != (before.get("title") or "")
-            if changed:
+            regression = ""
+            if changed and check_opinion:
+                regression = opinion_checks.fix_regression(
+                    before.get("content", ""),
+                    after.get("content", ""),
+                    before_title=before.get("title", ""),
+                    after_title=after.get("title", ""),
+                )
+            if regression:
+                draft_ver = next(
+                    v
+                    for v in writing_studio_repo.list_article_versions(result.article_id)
+                    if int(v["version_no"]) == result.draft_version_no
+                )
+                restored = writing_studio_repo.restore_article_version(result.article_id, int(draft_ver["id"]))
+                result.final_version_no = int(restored.get("version_no") or result.final_version_no)
+                step("optimize", "failed", regression)
+                result.warnings.append(
+                    f"自动修复把稿子改差了（{regression}），已恢复为 AI 初稿；修复版保留在历史版本里，可在定稿页对照。"
+                )
+            elif changed:
                 result.final_version_no = int(opt.get("to_version_no") or result.final_version_no)
                 result.change_notes = [str(x) for x in opt.get("change_notes") or []]
                 manual_confirm = [str(x) for x in opt.get("manual_confirm") or []]
@@ -256,6 +319,12 @@ def run_quick_draft(
             except Exception as exc:  # noqa: BLE001
                 step("final_check", "failed", str(exc))
                 result.warnings.append(f"定稿复核未完成，待确认事项来自初稿：{exc}")
+
+    if check_opinion:
+        final_art = writing_studio_repo.get_generated_article(result.article_id) or art
+        result.opinion_report = opinion_checks.report_lines(
+            opinion_checks.check_opinion_quality(final_art.get("title", ""), final_art.get("content", ""))
+        )
 
     result.confirm_items = build_confirm_items(final_fact)
     for item in manual_confirm:

@@ -39,6 +39,10 @@ def build_openai_endpoints(base_url: str) -> tuple[str, str]:
     return f"{clean}/chat/completions", f"{clean}/models"
 
 
+def _is_deepseek(model: str, base_url: str) -> bool:
+    return "deepseek" in (model or "").lower() or "deepseek.com" in (base_url or "").lower()
+
+
 def _extract_error_detail(resp: requests.Response) -> str:
     try:
         data = resp.json()
@@ -77,25 +81,36 @@ class OpenAIAdapter(ProviderAdapter):
             messages.append({"role": "system", "content": request.system})
         messages.append({"role": "user", "content": request.prompt})
 
-        payload = {
+        payload: dict = {
             "model": request.model,
             "messages": messages,
             "max_tokens": int(request.max_tokens),
         }
-        try:
-            resp = requests.post(
-                chat_url,
-                headers=self._headers(request.extra_headers),
-                json=payload,
-                timeout=request.timeout or self.timeout,
-            )
-        except requests.Timeout as exc:
-            raise AdapterError("请求超时，请检查网络连接或增大超时时间。", retriable=True) from exc
-        except requests.RequestException as exc:
-            raise AdapterError(
-                f"无法连接服务商接口：{redact_secrets(str(exc), [self.api_key])[:200]}",
-                retriable=True,
-            ) from exc
+
+        def _post(body: dict) -> requests.Response:
+            try:
+                return requests.post(
+                    chat_url,
+                    headers=self._headers(request.extra_headers),
+                    json=body,
+                    timeout=request.timeout or self.timeout,
+                )
+            except requests.Timeout as exc:
+                raise AdapterError("请求超时，请检查网络连接或增大超时时间。", retriable=True) from exc
+            except requests.RequestException as exc:
+                raise AdapterError(
+                    f"无法连接服务商接口：{redact_secrets(str(exc), [self.api_key])[:200]}",
+                    retriable=True,
+                ) from exc
+
+        # DeepSeek 新模型默认开启思考，推理 token 计入 max_tokens，常把结构化 JSON 挤到截断甚至为空。
+        # 与 Gemini 一致默认关闭；接口不认该参数时去掉重试。
+        if _is_deepseek(request.model, self.base_url):
+            payload["thinking"] = {"type": "disabled"}
+        resp = _post(payload)
+        if "thinking" in payload and resp.status_code == 400 and "thinking" in (resp.text or "").lower():
+            payload.pop("thinking", None)
+            resp = _post(payload)
 
         if resp.status_code >= 400:
             detail = redact_secrets(_extract_error_detail(resp), [self.api_key])

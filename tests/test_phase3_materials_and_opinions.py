@@ -217,8 +217,8 @@ def test_opinion_engine_generates_five_opinions_computes_exact_weights_and_requi
     assert len(out["opinions"]) == 5
     assert out["extraction"]["most_noteworthy"].startswith("800G")
     top = out["opinions"][0]
-    # 验证精确加权分计算：90*0.2 + 85*0.2 + 88*0.2 + 86*0.15 + 80*0.1 + 89*0.1 + 82*0.05 = 86.5
-    assert top["weighted_score"] == 86.5
+    # 验证精确加权分计算：90*0.2 + 85*0.2 + 88*0.15 + 86*0.15 + 80*0.1 + 89*0.05 + 82*0.15 = 85.85
+    assert top["weighted_score"] == 85.85
     assert top["scores"]["disclaimer"] == opinion_engine.SCORE_DISCLAIMER
     assert set(top["scores"]["dimensions"].keys()) == {k for k, _, _ in opinion_engine.OPINION_SCORE_DIMENSIONS}
     # 尚未人工确认前，默认不强制越权勾选
