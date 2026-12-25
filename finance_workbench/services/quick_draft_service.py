@@ -27,6 +27,7 @@ from finance_workbench.services import (
     title_style_checks,
     today_service,
     toutiao_hot_service,
+    viral_learning_service,
 )
 from finance_workbench.services.ai_provider_manager import AIProviderManager
 
@@ -68,6 +69,7 @@ class QuickDraftResult:
     warnings: list[str] = field(default_factory=list)
     opinion_report: list[str] = field(default_factory=list)
     editor_review: dict[str, Any] = field(default_factory=dict)
+    applied_playbook: str = ""
     steps: list[tuple[str, str, str]] = field(default_factory=list)
 
     @property
@@ -203,6 +205,8 @@ def run_quick_draft(
     )
     if toutiao_hot_service.heat_for_topic(topic, toutiao_hot_service.current_heat()):
         roundup_note = (roundup_note + "\n" + WALLET_ANGLE_NOTE).strip()
+    if active_pb := viral_learning_service.get_active_playbook():
+        result.applied_playbook = f"v{active_pb['version_no']}《{active_pb['title']}》"
 
     step("opinion", "running")
     if angle.strip():

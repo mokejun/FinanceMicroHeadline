@@ -110,10 +110,13 @@ def render() -> None:
 
 def _render_heat() -> None:
     last = toutiao_hot_service.last_capture_at()
-    st.caption(
-        (f"头条热榜上次抓取：{last:%m-%d %H:%M}。" if last else "还没有抓取过头条热榜，点右上角「刷新」。")
-        + "应用开着时每小时自动抓一次；只保留政策、市场和民生钱包类财经话题，企业和人物动态已过滤。"
-    )
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.caption(
+            (f"头条热榜上次抓取：{last:%m-%d %H:%M}。" if last else "还没有抓取过头条热榜，点右上角「刷新」。")
+            + "应用开着时每小时自动抓一次；只保留政策、市场和民生钱包类财经话题，企业和人物动态已过滤。"
+        )
+        if st.button("去看同行高赞文章与 AI 进化", key="today_go_viral", icon=":material/auto_awesome:"):
+            go_to("viral_learning")
     heat = [h for h in toutiao_hot_service.current_heat() if h["on_board"]]
     if heat:
         st.markdown("**现在在榜的财经话题**")

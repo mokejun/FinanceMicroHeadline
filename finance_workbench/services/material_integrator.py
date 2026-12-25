@@ -177,12 +177,13 @@ def add_research_article_materials(
         for item in (method.get("learnable_points") or [])[:4]:
             if isinstance(item, dict):
                 method_lines.append(f"可借鉴技巧：{item.get('point', '')} → {item.get('how_to_apply', '')}")
-        for item in (method.get("avoid_copying") or [])[:3]:
+        for item in (method.get("do_not_copy") or method.get("avoid_copying") or [])[:3]:
             method_lines.append(f"切勿模仿：{item}")
-        for item in (method.get("info_to_supplement") or [])[:3]:
+        for item in (method.get("info_we_can_add") or method.get("info_to_supplement") or [])[:3]:
             method_lines.append(f"可补充的信息增量：{item}")
-        if method.get("industry_chain_angle"):
-            method_lines.append(f"产业链深化方向：{method['industry_chain_angle']}")
+        chain_angle = method.get("industry_chain_addition") or method.get("industry_chain_angle")
+        if chain_angle:
+            method_lines.append(f"产业链深化方向：{chain_angle}")
         if res.get("summary"):
             method_lines.insert(0, f"原文主旨概括：{res['summary']}")
         if method_lines:

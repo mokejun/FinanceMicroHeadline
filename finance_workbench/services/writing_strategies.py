@@ -317,4 +317,11 @@ def build_dynamic_style_context(
             if relevant_comments:
                 lines.append(f"- 具体修改意见记录：{'；'.join(relevant_comments)}")
 
+    # 注入作者审核通过的「头条高赞写法进化卡」（未启用时不注入）
+    from finance_workbench.services import viral_learning_service
+
+    evo_block = viral_learning_service.format_playbook_prompt_block()
+    if evo_block:
+        lines.append(evo_block)
+
     return "\n".join(lines) if lines else "（当前未配置特定个人写作偏好，请采用扎实自然的专业财经评论风格）"

@@ -63,10 +63,12 @@ def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
     if art is None:
         return
     model_tag = f"｜写稿模型：{art['model_name']}" if art.get("model_name") else ""
+    evo_tag = f"｜进化卡：{res.applied_playbook}" if res.applied_playbook else ""
     st.success(
         f"出稿完成：初稿 v{res.draft_version_no}"
         + (f"，修改后定稿 v{res.final_version_no}" if res.final_version_no != res.draft_version_no else "")
         + model_tag
+        + evo_tag
     )
     for w in res.warnings:
         if w.startswith(("自动修复", "原文正文未获取", "AI 写稿", "写稿主模型", "观点生成失败")):

@@ -31,6 +31,7 @@ from finance_workbench.ui.pages import (
     source_config,
     today,
     topics,
+    viral_learning,
     works_center,
     writing,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "source_config",
     "today",
     "topics",
+    "viral_learning",
     "works_center",
     "writing",
 ]

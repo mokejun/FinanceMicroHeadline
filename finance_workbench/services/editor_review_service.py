@@ -129,9 +129,13 @@ def review_and_polish(article_id: int, *, client=None) -> EditorReview:
     _, materials = fact_check_service.build_reference_materials_for_fact_check(
         art.get("project_id"), art["content"], hot_topic_id=art.get("hot_topic_id"), query_title=art["title"]
     )
+    from finance_workbench.services import viral_learning_service
+
+    evo_block = viral_learning_service.format_playbook_prompt_block(for_editor=True)
     prompt = prompts.render_prompt(
         PROMPT_NAME,
         {
+            "evolution_playbook_block": evo_block,
             "fact_materials_block": materials[:4000] or "（无外部素材，只能使用原稿里已有的事实）",
             "article_title": art["title"],
             "article_content": art["content"],

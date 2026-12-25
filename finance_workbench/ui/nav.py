@@ -14,6 +14,7 @@ _PAGE_SPECS = [
     ("today", "今日选题", pages.today.render, True, MAIN_SECTION),
     ("quick_draft", "一键出稿", pages.quick_draft.render, False, MAIN_SECTION),
     ("finalize", "定稿发布", pages.finalize.render, False, MAIN_SECTION),
+    ("viral_learning", "爆款进化", pages.viral_learning.render, False, MAIN_SECTION),
     ("ai_models", "AI 模型管理", pages.ai_models.render, False, "设置"),
     ("source_config", "信息源配置", pages.source_config.render, False, "设置"),
     ("settings", "系统设置", pages.settings.render, False, "设置"),

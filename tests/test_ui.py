@@ -89,9 +89,9 @@ def test_navigation_sections_keep_all_original_pages():
     planned = [spec for spec in nav._PAGE_SPECS if spec[4] == "规划中"]
     assert planned and all("（规划中）" in spec[1] for spec in planned)
     assert all("规划中" not in spec[1] for spec in nav._PAGE_SPECS if spec[4] != "规划中")
-    # 主线只保留三步，默认打开今日选题
+    # 每日创作主线包含四步，默认打开今日选题
     main = [spec[0] for spec in nav._PAGE_SPECS if spec[4] == nav.MAIN_SECTION]
-    assert main == ["today", "quick_draft", "finalize"]
+    assert main == ["today", "quick_draft", "finalize", "viral_learning"]
     assert next(spec[0] for spec in nav._PAGE_SPECS if spec[3]) == "today"
 
 

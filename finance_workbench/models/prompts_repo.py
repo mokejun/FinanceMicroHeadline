@@ -49,6 +49,7 @@ BUILTIN_PROMPT_SPECS: dict[str, tuple[str, str, str]] = {
     "p4_pre_publish_review": ("阶段四：发布前A-E终审评估", "汇总基础/事实/质量/原创/财经合规五维清单给出三级审核建议", "article_quality_check"),
     "p4_article_optimization": ("阶段四：15项定向质量修复优化", "按全自动/仅事实/仅观点/勾选问题/指定段落执行改稿并留存新版本", "expression_optimization"),
     "p5_editor_review": ("一键出稿：主编复核与润色", "按头条优质观点标准犀利复核初稿，并在不改事实的前提下去模板化润色", "editor_review"),
+    "p5_viral_evolution": ("爆款进化：高互动样本规律提炼", "分析近期头条财经高赞高藏高评微头条与文章，提炼可复用写法进化卡供人工审核采纳", "writing_method_summary"),
     # 第三阶段：AI 写作中心提示词
     "p3_hotspot_understanding": ("热点理解", "梳理财经热点事件脉络、表层叙事、易忽略细节与待核实边界", "opinion_analysis"),
     "p3_material_synthesis": ("素材整合", "区分事实素材、观点启发素材与参考案例结构技巧，汇总可用弹药", "opinion_analysis"),

@@ -1687,6 +1687,61 @@ CREATE INDEX IF NOT EXISTS idx_toutiao_hot_captured ON toutiao_hot_snapshots(cap
 CREATE INDEX IF NOT EXISTS idx_toutiao_hot_cluster ON toutiao_hot_snapshots(cluster_id, captured_at DESC);
 """
 
+TOUTIAO_VIRAL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS toutiao_viral_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL UNIQUE,
+    post_type TEXT NOT NULL DEFAULT 'micro',
+    source_channel TEXT NOT NULL DEFAULT 'finance_feed',
+    hot_cluster_id TEXT NOT NULL DEFAULT '',
+    hot_topic_title TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    content_status TEXT NOT NULL DEFAULT 'missing',
+    author TEXT NOT NULL DEFAULT '',
+    author_verified TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    published_at TEXT NOT NULL DEFAULT '',
+    read_count INTEGER NOT NULL DEFAULT 0,
+    digg_count INTEGER NOT NULL DEFAULT 0,
+    repin_count INTEGER NOT NULL DEFAULT 0,
+    comment_count INTEGER NOT NULL DEFAULT 0,
+    share_count INTEGER NOT NULL DEFAULT 0,
+    engagement_score REAL NOT NULL DEFAULT 0.0,
+    engagement_rate REAL NOT NULL DEFAULT 0.0,
+    subfield TEXT NOT NULL DEFAULT '',
+    kept INTEGER NOT NULL DEFAULT 1,
+    drop_reason TEXT NOT NULL DEFAULT '',
+    analysis_json TEXT NOT NULL DEFAULT '',
+    analyzed_at TEXT NOT NULL DEFAULT '',
+    research_article_id INTEGER REFERENCES research_articles(id) ON DELETE SET NULL,
+    first_captured_at TEXT NOT NULL,
+    last_captured_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_toutiao_viral_kept_score ON toutiao_viral_posts(kept, engagement_score DESC);
+CREATE INDEX IF NOT EXISTS idx_toutiao_viral_captured ON toutiao_viral_posts(last_captured_at DESC);
+
+CREATE TABLE IF NOT EXISTS writing_evolution_playbooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_no INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    rules_json TEXT NOT NULL DEFAULT '[]',
+    rhythm_guide TEXT NOT NULL DEFAULT '',
+    measured_stats_json TEXT NOT NULL DEFAULT '{}',
+    avoid_patterns_json TEXT NOT NULL DEFAULT '[]',
+    source_post_ids TEXT NOT NULL DEFAULT '[]',
+    sample_count INTEGER NOT NULL DEFAULT 0,
+    model_name TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT '',
+    user_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    activated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_evolution_playbooks_status ON writing_evolution_playbooks(status, version_no DESC);
+"""
+
 SCHEMA = (
     PHASE1_SCHEMA
     + PHASE2_SCHEMA
@@ -1696,6 +1751,7 @@ SCHEMA = (
     + FCP_PHASE3_SCHEMA
     + FCP_PHASE4_SCHEMA
     + TOUTIAO_HOT_SCHEMA
+    + TOUTIAO_VIRAL_SCHEMA
 )
 
 
