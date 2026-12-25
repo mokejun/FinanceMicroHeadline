@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
 import html as html_lib
@@ -18,6 +19,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -527,7 +529,24 @@ def _run_headless_chrome_harvest(
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
+
+    def _cleanup_chrome() -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except Exception:  # noqa: BLE001
+            proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except Exception:  # noqa: BLE001
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:  # noqa: BLE001
+                proc.kill()
+        shutil.rmtree(prof, ignore_errors=True)
+
+    atexit.register(_cleanup_chrome)
     cdp: _CDPSession | None = None
     try:
         ws_url = ""
@@ -686,12 +705,8 @@ def _run_headless_chrome_harvest(
     finally:
         if cdp is not None:
             cdp.close()
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except Exception:  # noqa: BLE001
-            proc.kill()
-        shutil.rmtree(prof, ignore_errors=True)
+        atexit.unregister(_cleanup_chrome)
+        _cleanup_chrome()
 
     return list(candidates_by_id.values()), hot_backfills, warnings
 
@@ -1020,6 +1035,8 @@ def start_capture_job(*, scope: str = "both") -> bool:
 
 def start_background_viral_capture() -> None:
     """应用运行期间每 4 小时自动抓一次头条财经高赞内容（进程内单例）。"""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
     global _AUTO_BG_STARTED
     with _JOB_LOCK:
         if _AUTO_BG_STARTED:
