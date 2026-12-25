@@ -18,12 +18,28 @@ SOURCE_CATEGORIES = (
 ADAPTER_LABELS = {
     "rss": "RSS / Atom 订阅",
     "html": "公开网页热榜（链接列表）",
+    "sina_finance_roll": "新浪财经滚动新闻（公开 JSON）",
     "bocha": "博查 Web Search API",
     "tavily": "Tavily Search API",
     "brave_news": "Brave News Search API",
 }
 
-FEED_ADAPTERS = ("rss", "html")
+FEED_ADAPTERS = ("rss", "html", "sina_finance_roll")
+
+RECOMMENDED_FINANCE_SOURCES: tuple[dict, ...] = (
+    {
+        "name": "中新网财经",
+        "url": "https://www.chinanews.com.cn/rss/finance.xml",
+        "adapter_type": "rss",
+        "source_category": "财经媒体公开资讯",
+    },
+    {
+        "name": "新浪财经滚动",
+        "url": "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=50&page=1",
+        "adapter_type": "sina_finance_roll",
+        "source_category": "财经媒体公开资讯",
+    },
+)
 SEARCH_ADAPTERS = ("bocha", "tavily", "brave_news")
 
 
@@ -85,6 +101,27 @@ def add_feed_source(
             (name, name, url, adapter_type, default_industry or "综合财经", adapter_type, source_category, default_industry, notes, now, now),
         )
         return int(cur.lastrowid)
+
+
+def ensure_recommended_sources() -> int:
+    """首次调用时补充推荐的公开财经源；只执行一次，用户之后删除或停用不会被重新加回。"""
+    with db.connect() as conn:
+        if conn.execute("SELECT 1 FROM app_meta WHERE key = 'recommended_finance_sources_v1'").fetchone():
+            return 0
+        existing = {r["url"] for r in conn.execute("SELECT url FROM source_registry").fetchall()}
+    added = 0
+    for spec in RECOMMENDED_FINANCE_SOURCES:
+        if spec["url"] in existing:
+            continue
+        add_feed_source(**spec, notes="系统推荐的公开财经源")
+        added += 1
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('recommended_finance_sources_v1', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (db.now_str(),),
+        )
+    return added
 
 
 def update_source(source_id: int, **fields) -> None:

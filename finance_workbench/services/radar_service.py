@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from finance_workbench import db
 from finance_workbench.logging_utils import get_logger
 from finance_workbench.models import hot_topics_repo, industry_repo, sources_repo
-from finance_workbench.services import content_fetch_service
+from finance_workbench.services import content_fetch_service, finance_filter
 from finance_workbench.services.source_adapters import SourceAdapterError, SourceItem, build_adapter
 
 logger = get_logger(__name__)
@@ -19,6 +19,7 @@ class RadarRunResult:
     found: int = 0
     new: int = 0
     merged: int = 0
+    filtered: int = 0
     topic_ids: list[int] = field(default_factory=list)
     errors: list[tuple[str, str]] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
@@ -38,6 +39,9 @@ def _within_days(published_at: str, days: int | None) -> bool:
 def _ingest(items: list[SourceItem], source: dict, result: RadarRunResult, *, origin: str, categories: list[dict]) -> int:
     new_count = 0
     for item in items:
+        if not finance_filter.is_finance_relevant(item.title, item.summary, categories):
+            result.filtered += 1
+            continue
         text = f"{item.title}\n{item.summary}"
         industries, keywords = industry_repo.classify_text(text, categories)
         if not industries and source.get("default_industry"):
@@ -87,9 +91,22 @@ def refresh_feeds(*, source_ids: list[int] | None = None, limit: int = 30, adapt
             continue
         new_count = _ingest(items, source, result, origin=source["adapter_type"], categories=categories)
         status_text = f"成功：获取 {len(items)} 条，新增 {new_count} 条"
+        if result.filtered:
+            status_text += f"（累计过滤非财经 {result.filtered} 条）"
         sources_repo.record_status(source["id"], status_text, fetched=True)
         sources_repo.log_fetch(source_id=source["id"], source_name=source["name"], action="refresh", status="ok", items_found=len(items), items_new=new_count)
     return result
+
+
+def archive_non_finance_topics() -> int:
+    """把已入库但与财经无关的采集条目归档隐藏（不删除；用户手动添加的不处理）。"""
+    categories = industry_repo.list_categories(enabled_only=True)
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT id, title, summary FROM hot_topics WHERE status != 'archived' AND COALESCE(is_user_added, 0) = 0"
+        ).fetchall()
+    ids = [r["id"] for r in rows if not finance_filter.is_finance_relevant(r["title"], r["summary"] or "", categories)]
+    return hot_topics_repo.archive_topics(ids) if ids else 0
 
 
 def search_hotspots(

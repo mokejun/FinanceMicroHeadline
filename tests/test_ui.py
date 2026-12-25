@@ -7,7 +7,10 @@ from finance_workbench.models import articles, hotspots, settings as settings_re
 
 @pytest.fixture(autouse=True)
 def temp_db(tmp_path, monkeypatch):
+    from finance_workbench.services import today_service
+
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "ui.db")
+    monkeypatch.setattr(today_service, "needs_auto_refresh", lambda now=None: False)
     db.init_db()
 
 
@@ -51,6 +54,9 @@ def _page_app(module_name: str) -> AppTest:
         "pre_publish_review",
         "quality_rules",
         "prompt_manager",
+        "today",
+        "quick_draft",
+        "finalize",
     ],
 )
 def test_page_renders_without_exception(module_name):
@@ -59,11 +65,11 @@ def test_page_renders_without_exception(module_name):
     assert not at.exception
 
 
-def test_app_entry_renders_home():
+def test_app_entry_renders_today_as_default():
     at = AppTest.from_file(str(config.PROJECT_ROOT / "app.py"), default_timeout=20)
     at.run()
     assert not at.exception
-    assert at.title[0].value == "工作台首页"
+    assert at.title[0].value == "今日选题"
 
 
 def test_navigation_sections_keep_all_original_pages():
@@ -83,6 +89,10 @@ def test_navigation_sections_keep_all_original_pages():
     planned = [spec for spec in nav._PAGE_SPECS if spec[4] == "规划中"]
     assert planned and all("（规划中）" in spec[1] for spec in planned)
     assert all("规划中" not in spec[1] for spec in nav._PAGE_SPECS if spec[4] != "规划中")
+    # 主线只保留三步，默认打开今日选题
+    main = [spec[0] for spec in nav._PAGE_SPECS if spec[4] == nav.MAIN_SECTION]
+    assert main == ["today", "quick_draft", "finalize"]
+    assert next(spec[0] for spec in nav._PAGE_SPECS if spec[3]) == "today"
 
 
 def test_writing_create_then_edit_existing():

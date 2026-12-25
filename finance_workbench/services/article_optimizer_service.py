@@ -238,6 +238,7 @@ def run_targeted_optimization(
     new_title = art["title"]
     new_content = art["content"]
     change_notes: list[str] = []
+    manual_confirm: list[str] = []
     err_msg = ""
 
     if effective_ai:
@@ -259,13 +260,15 @@ def run_targeted_optimization(
             pname,
             {
                 "article_type_label": writing_studio_repo.ARTICLE_TYPES.get(art.get("article_type", ""), "财经文章"),
-                "optimization_actions": f"模式：{OPTIMIZATION_MODES.get(mode, mode)}；动作：{'、'.join(action_labels)}",
-                "target_paragraph_hint": f"仅重写第 {target_paragraph_index} 段，其余段落保持不变" if target_paragraph_index else "全文协调优化（若仅改标题则正文保持不变）",
+                "optimization_mode_label": OPTIMIZATION_MODES.get(mode, mode),
+                "selected_actions_block": "、".join(action_labels),
+                "target_paragraph_instruction": f"仅重写第 {target_paragraph_index} 段，其余段落保持不变" if target_paragraph_index else "全文协调优化（若仅改标题则正文保持不变）",
                 "selected_issues_block": "\n".join(issue_lines),
-                "custom_instruction": custom_instruction.strip() or "无额外要求",
+                "custom_requirement": custom_instruction.strip() or "无额外要求",
+                "target_length": f"与原稿字数相近（约 {writing_studio_repo.count_words(art['content'])} 字），不要明显扩写",
                 "preference_block": quality_preference_service.build_quality_preference_prompt_block(),
                 "fact_materials_block": fact_text[:3500] or "（未关联额外外部素材，严禁新增任何虚构数字与未披露事实）",
-                "article_title": art["title"],
+                "original_title": art["title"],
                 "numbered_paragraphs": quality_scoring_service.format_numbered_paragraphs(art["content"][:7000]),
             },
         )
@@ -275,15 +278,16 @@ def run_targeted_optimization(
                 prompt_name=pname,
                 prompt=rendered,
                 system=SYSTEM_PROMPT,
-                max_tokens=3600,
+                max_tokens=8000,
                 expect=dict,
                 client=client,
             )
             parsed = meta["parsed"]
             provider_name = meta["provider"]
             model_name = meta["model"]
-            cand_title = str(parsed.get("optimized_title") or "").strip() or art["title"]
-            cand_body = str(parsed.get("optimized_content") or "").strip()
+            cand_title = str(parsed.get("revised_title") or parsed.get("optimized_title") or "").strip() or art["title"]
+            cand_body = str(parsed.get("revised_content") or parsed.get("optimized_content") or "").strip()
+            manual_confirm = [str(x) for x in parsed.get("unresolved_manual_confirm") or [] if str(x).strip()]
             if mode == "title_only":
                 new_title = cand_title
                 new_content = art["content"]
@@ -304,8 +308,11 @@ def run_targeted_optimization(
                     target_paragraph_index=target_paragraph_index,
                     custom_instruction=custom_instruction,
                 )
-            if isinstance(parsed.get("change_summary"), list) and parsed["change_summary"]:
-                change_notes = [str(x) for x in parsed["change_summary"]]
+            summary = parsed.get("change_summary")
+            if isinstance(summary, list) and summary:
+                change_notes = [str(x) for x in summary]
+            elif isinstance(summary, str) and summary.strip():
+                change_notes = [summary.strip()]
         except Exception as exc:  # noqa: BLE001
             err_msg = str(exc)
             new_title, new_content, change_notes = _deterministic_optimize(
@@ -379,4 +386,7 @@ def run_targeted_optimization(
         "from_version_no": from_version_no,
         "to_version_no": to_version_no,
         "change_notes": change_notes,
+        "manual_confirm": manual_confirm,
+        "ai_applied": provider_name != "deterministic",
+        "error_message": err_msg,
     }

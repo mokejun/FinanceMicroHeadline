@@ -4,6 +4,24 @@
 
 ---
 
+## [v4.1.0] - 2026-12-25（每日三步主线：今日选题 → 一键出稿 → 定稿发布）
+
+### 新闻源与过滤
+- 新增 `services/finance_filter.py`：入库前按行业分类与财经关键词过滤，非财经条目不再进入热点库（刷新结果会显示过滤条数）；`radar_service.archive_non_finance_topics()` 只归档、不删除已入库的非财经条目，用户手动添加的不处理。
+- 新增新浪财经滚动 JSON 适配器（`sina_finance_roll`），并通过 `sources_repo.ensure_recommended_sources()` 一次性补充中新网财经 RSS 与新浪财经滚动两个公开源（用户之后删除或停用不会被加回）。
+
+### 主线三页
+- `services/today_service.py` + `ui/pages/today.py`（默认首页）：距上次刷新超过 2 小时则打开即自动刷新；按本地规则排序（政策/宏观、产业动向靠前，券商评级简讯靠后），合并不同媒体对同一事件的重复标题；可按需让 AI 给出写作角度。排序不代表任何平台推荐数据。
+- `services/quick_draft_service.py` + `ui/pages/quick_draft.py`：一次串联建项目、取原文、整理素材、确定观点、写初稿、事实核查、AI 腔与逻辑检查、自动修复和定稿复核；各步骤失败相互隔离，初稿始终保留为版本 1，只展示成稿和最多 5 条需作者确认的事项。目前只支持微头条体裁。
+- `ui/pages/finalize.py`：改稿另存新版本、复制全文、版本对照与恢复、手动标记待发布/已发布/暂缓（不自动发布）。
+- `ui/nav.py`：导航收为「每日创作」3 页 + 「设置」3 页，其余页面全部保留并归入「高级工具」。
+
+### 修复
+- `services/article_optimizer_service.py`：代码传入的占位符名与 `prompts/p4_article_optimization.md` 不一致（模型收不到原标题、优化模式等），且解析的输出字段（`optimized_*`）与模板要求的（`revised_*`）不一致，导致 AI 定向优化一直退回到几乎不改动的规则版本。现已对齐占位符、兼容两套输出字段、`max_tokens` 提高到 8000，并返回 `ai_applied` / `manual_confirm` / `error_message`。
+- `tests/conftest.py`：测试启动时把日志目录指向临时目录，测试不再写入真实 `data/logs/app.log`。
+
+---
+
 ## [v4.0.0-phase4] - 2026-12-24（第四阶段：AI文章质量诊断、原创性风险检测与发布前审核中心）
 
 ### 0. 开发前全面检查

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from finance_workbench.services import news_collector
 from finance_workbench.services.source_adapters.base import (
     SourceAdapter,
@@ -49,3 +51,33 @@ class HTMLHotlistAdapter(RSSAdapter):
 
     def _fetch(self, limit: int) -> list[dict]:
         return news_collector.fetch_html_hotlist(self.source["url"], limit=limit, source_name=self.name)
+
+
+class SinaFinanceRollAdapter(RSSAdapter):
+    """新浪财经滚动新闻的公开 JSON 列表（无需登录）。"""
+
+    adapter_type = "sina_finance_roll"
+    label = "新浪财经滚动新闻（公开 JSON）"
+
+    def _fetch(self, limit: int) -> list[dict]:
+        resp = news_collector._http_get(self.source["url"], news_collector.DEFAULT_TIMEOUT)
+        try:
+            rows = resp.json()["result"]["data"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise news_collector.CollectionError("新浪财经接口返回格式无法识别") from exc
+        drafts = []
+        for row in rows[:limit]:
+            ctime = row.get("ctime") or row.get("intime")
+            try:
+                published = datetime.fromtimestamp(int(ctime)).strftime("%Y-%m-%d %H:%M:%S") if ctime else ""
+            except (TypeError, ValueError, OSError):
+                published = ""
+            drafts.append(
+                {
+                    "title": (row.get("title") or "").strip(),
+                    "source_url": row.get("url") or row.get("wapurl") or "",
+                    "summary": (row.get("intro") or row.get("summary") or "").strip(),
+                    "published_at": published,
+                }
+            )
+        return drafts

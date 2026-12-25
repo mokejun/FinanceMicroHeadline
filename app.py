@@ -10,7 +10,7 @@ st.set_page_config(page_title="Finance Creator Pro · 财经微头条工作台",
 db.init_db()
 
 st.sidebar.markdown("### Finance Creator Pro")
-st.sidebar.caption("今日头条财经智能研究与创作系统 · v3.0 Phase 3")
+st.sidebar.caption("每天三步：选题 → 出稿 → 定稿发布")
 
 navigation = build_navigation()
-st.navigation(navigation).run()
+st.navigation(navigation, expanded=6).run()

@@ -52,12 +52,14 @@ class _BrokenFeed:
         raise SourceAdapterError("连接超时")
 
 
-def test_app_starts_without_any_api_key():
+def test_app_starts_without_any_api_key(monkeypatch):
+    from finance_workbench.services import today_service
+
+    monkeypatch.setattr(today_service, "needs_auto_refresh", lambda now=None: False)
     at = AppTest.from_file(str(config.PROJECT_ROOT / "app.py"), default_timeout=30)
     at.run()
     assert not at.exception
-    assert at.title[0].value == "工作台首页"
-    assert any("财经热点雷达" in m.value for m in at.markdown)
+    assert at.title[0].value == "今日选题"
 
 
 def test_api_failure_keeps_original_text_and_records_error():

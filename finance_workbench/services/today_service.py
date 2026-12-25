@@ -1,0 +1,136 @@
+"""今日选题：按需自动刷新公开财经源，并按写作价值给当日财经热点排序（纯本地规则，不调用 AI）。"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+
+from finance_workbench import db
+from finance_workbench.logging_utils import get_logger
+from finance_workbench.models import hot_topics_repo, sources_repo
+from finance_workbench.services import dedup, radar_service
+
+logger = get_logger(__name__)
+
+REFRESH_META_KEY = "today_last_auto_refresh"
+AUTO_REFRESH_INTERVAL = timedelta(hours=2)
+
+POLICY_MACRO_WORDS: tuple[str, ...] = (
+    "国务院", "央行", "人民银行", "发改委", "证监会", "财政部", "商务部", "工信部", "金融监管",
+    "降准", "降息", "LPR", "利率", "PMI", "CPI", "PPI", "GDP", "社融", "关税", "出口", "进口",
+    "规划", "政策", "新规", "通知", "意见", "补贴", "专项债", "国债", "汇率", "人民币",
+)
+INDUSTRY_SIGNAL_WORDS: tuple[str, ...] = (
+    "产业", "产业链", "订单", "产能", "涨价", "降价", "突破", "首次", "创新高", "新高", "并购", "重组",
+    "IPO", "上市", "财报", "业绩", "营收", "净利润", "扩产", "量产", "出货", "供应链", "国产替代",
+    "AI", "芯片", "半导体", "新能源", "储能", "锂电", "光伏", "机器人", "汽车", "算力",
+)
+_BROKER_NOTE_RE = re.compile(r"维持.{0,6}评级|目标价|(买入|增持|中性|推荐|跑赢行业)评级|首次覆盖|给予.{0,6}评级")
+
+
+def last_refresh_at() -> datetime | None:
+    with db.connect() as conn:
+        row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (REFRESH_META_KEY,)).fetchone()
+    if not row:
+        return None
+    try:
+        return datetime.strptime(row["value"], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def _mark_refreshed() -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (REFRESH_META_KEY, db.now_str()),
+        )
+
+
+def needs_auto_refresh(now: datetime | None = None) -> bool:
+    last = last_refresh_at()
+    return last is None or (now or datetime.now()) - last >= AUTO_REFRESH_INTERVAL
+
+
+def refresh_now(*, adapter_factory=None) -> radar_service.RadarRunResult:
+    """补齐推荐源后刷新全部已启用的公开订阅源，并记录刷新时间。"""
+    try:
+        sources_repo.ensure_recommended_sources()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ensure_recommended_sources failed: %s", exc)
+    kwargs = {"adapter_factory": adapter_factory} if adapter_factory else {}
+    result = radar_service.refresh_feeds(limit=50, **kwargs)
+    _mark_refreshed()
+    return result
+
+
+def score_topic(topic: dict, *, now: datetime | None = None) -> tuple[float, list[str]]:
+    """返回 (写作价值分, 理由标签)。分数只用于排序，不代表任何平台推荐数据。"""
+    text = f"{topic.get('title', '')} {topic.get('summary', '')}"
+    score, reasons = 50.0, []
+    if _BROKER_NOTE_RE.search(text):
+        score -= 35
+        reasons.append("券商评级简讯")
+    policy_hits = [w for w in POLICY_MACRO_WORDS if w in text]
+    if policy_hits:
+        score += min(24, 8 * len(policy_hits))
+        reasons.append("政策/宏观")
+    industry_hits = [w for w in INDUSTRY_SIGNAL_WORDS if w in text]
+    if industry_hits:
+        score += min(18, 6 * len(industry_hits))
+        reasons.append("产业动向")
+    if topic.get("industries"):
+        score += 6
+    if re.search(r"\d", topic.get("title", "")):
+        score += 4
+    if topic.get("is_favorite"):
+        score += 10
+        reasons.append("已收藏")
+    published = hot_topics_repo.normalize_time(topic.get("published_at") or "") or topic.get("collected_at") or ""
+    try:
+        age_h = ((now or datetime.now()) - datetime.strptime(published[:19], "%Y-%m-%d %H:%M:%S")).total_seconds() / 3600
+        score += 12 if age_h <= 6 else 6 if age_h <= 24 else 0 if age_h <= 72 else -15
+    except ValueError:
+        pass
+    return round(score, 1), reasons
+
+
+def _title_bigrams(title: str) -> set[str]:
+    clean = re.sub(r"[^\u4e00-\u9fffA-Za-z]", "", title or "")
+    return {clean[i : i + 2] for i in range(len(clean) - 1)}
+
+
+def same_story(a: str, b: str) -> bool:
+    """不同媒体对同一事件的标题措辞差异大，用字符二元组重合度（按较短标题归一）判断是否同一件事。"""
+    if dedup.title_similarity(a, b) >= 0.6:
+        return True
+    ba, bb = _title_bigrams(a), _title_bigrams(b)
+    if not ba or not bb:
+        return False
+    return len(ba & bb) / min(len(ba), len(bb)) >= 0.28
+
+
+def ranked_topics(*, limit: int = 12, time_range: str = "3d", now: datetime | None = None) -> list[dict]:
+    """取近期未归档热点，按写作价值排序并合并标题高度相似的重复条目。"""
+    rows, _ = hot_topics_repo.list_hot_topics(limit=300, time_range=time_range)
+    scored = []
+    for t in rows:
+        s, reasons = score_topic(t, now=now)
+        scored.append({**t, "today_score": s, "today_reasons": reasons})
+    scored.sort(key=lambda x: x["today_score"], reverse=True)
+    picked: list[dict] = []
+    for t in scored:
+        if any(same_story(t["title"], p["title"]) for p in picked):
+            continue
+        picked.append(t)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def latest_angles(topic_id: int) -> list[dict]:
+    latest = next(
+        (a for a in hot_topics_repo.list_analyses(topic_id) if a["status"] in ("success", "partial")), None
+    )
+    angles = ((latest or {}).get("result") or {}).get("writing_angles") or []
+    return [a for a in angles if isinstance(a, dict) and (a.get("title") or a.get("core_view"))]

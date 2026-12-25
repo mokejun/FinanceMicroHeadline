@@ -8,7 +8,11 @@ from finance_workbench.services.source_adapters.base import (
     SourceItem,
     filter_items_by_query,
 )
-from finance_workbench.services.source_adapters.feed_adapters import HTMLHotlistAdapter, RSSAdapter
+from finance_workbench.services.source_adapters.feed_adapters import (
+    HTMLHotlistAdapter,
+    RSSAdapter,
+    SinaFinanceRollAdapter,
+)
 from finance_workbench.services.source_adapters.search_api_adapters import (
     BochaSearchAdapter,
     BraveNewsSearchAdapter,
@@ -18,6 +22,7 @@ from finance_workbench.services.source_adapters.search_api_adapters import (
 ADAPTER_REGISTRY: dict[str, type[SourceAdapter]] = {
     "rss": RSSAdapter,
     "html": HTMLHotlistAdapter,
+    "sina_finance_roll": SinaFinanceRollAdapter,
     "bocha": BochaSearchAdapter,
     "tavily": TavilySearchAdapter,
     "brave_news": BraveNewsSearchAdapter,
