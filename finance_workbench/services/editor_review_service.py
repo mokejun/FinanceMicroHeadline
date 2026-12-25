@@ -131,7 +131,10 @@ def review_and_polish(article_id: int, *, client=None) -> EditorReview:
     )
     from finance_workbench.services import viral_learning_service
 
-    evo_block = viral_learning_service.format_playbook_prompt_block(for_editor=True)
+    evo_block = viral_learning_service.format_playbook_prompt_block(
+        for_editor=True,
+        content_kind=viral_learning_service.content_kind_for_article_type(str(art.get("article_type") or "viewpoint_micro")),
+    )
     prompt = prompts.render_prompt(
         PROMPT_NAME,
         {

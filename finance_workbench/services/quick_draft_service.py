@@ -205,7 +205,7 @@ def run_quick_draft(
     )
     if toutiao_hot_service.heat_for_topic(topic, toutiao_hot_service.current_heat()):
         roundup_note = (roundup_note + "\n" + WALLET_ANGLE_NOTE).strip()
-    if active_pb := viral_learning_service.get_active_playbook():
+    if active_pb := viral_learning_service.get_active_playbook_for("micro"):
         result.applied_playbook = f"v{active_pb['version_no']}《{active_pb['title']}》"
 
     step("opinion", "running")

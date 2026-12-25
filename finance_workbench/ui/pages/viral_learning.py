@@ -58,8 +58,15 @@ def _render_top_bar() -> None:
     )
 
     if active_pb:
+        n_micro = len(viral_learning_service.track_content(active_pb, "micro")[0])
+        n_article = len(viral_learning_service.track_content(active_pb, "article")[0])
+        track_desc = (
+            f"微头条写稿用 {n_micro} 条、文章写稿用 {n_article} 条技法规则"
+            if active_pb.get("track_mode") == "split"
+            else f"微头条与文章共用 {n_micro} 条技法规则（旧版混合卡）"
+        )
         st.success(
-            f"当前「一键出稿」已套用进化卡 **v{active_pb['version_no']}《{active_pb['title']}》**（启用 {sum(1 for r in active_pb['rules'] if r.get('enabled', True))} 条技法规则）。可在下方「AI 进化规则卡」随时调整或暂停。",
+            f"写稿已套用进化卡 **v{active_pb['version_no']}《{active_pb['title']}》**：{track_desc}。可在下方「AI 进化规则卡」随时调整或暂停。",
             icon=":material/auto_awesome:",
         )
     elif draft_pbs:
@@ -244,6 +251,53 @@ def _render_posts_tab() -> None:
                 )
 
 
+def _render_track_fields(
+    pid: int, kind: str, rhythm: str, rules: list[dict], stats: dict, label: str
+) -> tuple[str, list[dict]]:
+    """渲染进化卡某一体裁轨的节奏指南与可勾选规则，返回 (节奏指南, 编辑后的规则)。须在 st.form 内调用。"""
+    if stats.get("sample_count"):
+        st.caption(
+            f"{label}样本实测（{stats['sample_count']} 篇）：首段中位 {stats.get('median_first_para_chars', 0)} 字｜"
+            f"单段中位 {stats.get('median_para_chars', 0)} 字｜"
+            f"≤38 字短段占比 {stats.get('short_para_share', 0)}%｜"
+            f"含设问句占比 {stats.get('question_post_share', 0)}%｜"
+            f"均赞 {stats.get('avg_digg', 0):,} · 均藏 {stats.get('avg_repin', 0):,} · 均评 {stats.get('avg_comment', 0):,}"
+        )
+    elif not rules:
+        st.caption(f"本期没有足够的{label}完整样本（至少 2 篇），这一栏为空，写{label}时不会注入进化卡。")
+
+    new_rhythm = st.text_area(
+        f"{label}：段落与呼吸节奏要求",
+        value=rhythm,
+        height=80,
+        key=f"vl_pb_rhy_{kind}_{pid}",
+    )
+    st.markdown(f"**{label}可勾选/微调的技法规则（取消勾选则不注入写稿）**")
+    edited: list[dict] = []
+    for r_idx, r in enumerate(rules):
+        col_chk, col_txt = st.columns([1, 5], vertical_alignment="center")
+        enabled = col_chk.checkbox(
+            r.get("category") or "技法",
+            value=bool(r.get("enabled", True)),
+            key=f"vl_pb_rchk_{kind}_{pid}_{r_idx}",
+        )
+        rule_val = col_txt.text_input(
+            f"{label}规则 {r_idx + 1}",
+            value=r.get("rule") or "",
+            label_visibility="collapsed",
+            key=f"vl_pb_rtxt_{kind}_{pid}_{r_idx}",
+        )
+        sub_parts = []
+        if r.get("how_to_apply"):
+            sub_parts.append(f"做法：{r['how_to_apply']}")
+        if r.get("anti_example"):
+            sub_parts.append(f"避开：{r['anti_example']}")
+        if sub_parts:
+            st.caption("　｜　".join(sub_parts))
+        edited.append({**r, "rule": rule_val.strip(), "enabled": enabled})
+    return new_rhythm, edited
+
+
 def _render_playbook_editor(pb: dict) -> None:
     pid = int(pb["id"])
     status = pb["status"]
@@ -260,42 +314,36 @@ def _render_playbook_editor(pb: dict) -> None:
         if pb.get("summary"):
             st.markdown(f"**本期规律总结**：{pb['summary']}")
 
-        if stats.get("sample_count"):
-            st.caption(
-                f"样本实测结构数据：首段中位 {stats.get('median_first_para_chars', 0)} 字｜"
-                f"单段中位 {stats.get('median_para_chars', 0)} 字｜"
-                f"≤38 字短段占比 {stats.get('short_para_share', 0)}%｜"
-                f"含设问句样本占比 {stats.get('question_post_share', 0)}%｜"
-                f"样本均赞 {stats.get('avg_digg', 0):,} · 均藏 {stats.get('avg_repin', 0):,} · 均评 {stats.get('avg_comment', 0):,}"
+        is_split = pb.get("track_mode") == "split"
+        if not is_split:
+            st.info(
+                "这是旧版进化卡：微头条和文章共用同一套规则，样本也是混合统计的。建议点上方「AI 提炼新一期进化卡」，新卡会把微头条和文章分开提炼。",
+                icon=":material/info:",
             )
 
         with st.form(f"vl_pb_form_{pid}"):
             new_title = st.text_input("卡片名称", value=pb["title"], key=f"vl_pb_title_{pid}")
-            new_rhythm = st.text_area("段落与呼吸节奏要求", value=pb.get("rhythm_guide") or "", height=80, key=f"vl_pb_rhy_{pid}")
 
-            st.markdown("**可勾选/微调的技法规则（取消勾选则不注入写稿）**")
-            edited_rules: list[dict] = []
-            for r_idx, r in enumerate(pb.get("rules") or []):
-                col_chk, col_txt = st.columns([1, 5], vertical_alignment="center")
-                enabled = col_chk.checkbox(
-                    r.get("category") or "技法",
-                    value=bool(r.get("enabled", True)),
-                    key=f"vl_pb_rchk_{pid}_{r_idx}",
+            if is_split:
+                tab_micro, tab_article = st.tabs(["微头条写法", "文章写法"])
+                with tab_micro:
+                    new_rhythm, edited_rules = _render_track_fields(
+                        pid, "micro", pb.get("rhythm_guide") or "", pb.get("rules") or [], stats, "微头条"
+                    )
+                with tab_article:
+                    new_art_rhythm, edited_art_rules = _render_track_fields(
+                        pid,
+                        "article",
+                        pb.get("article_rhythm_guide") or "",
+                        pb.get("article_rules") or [],
+                        pb.get("article_measured_stats") or {},
+                        "文章",
+                    )
+            else:
+                new_rhythm, edited_rules = _render_track_fields(
+                    pid, "micro", pb.get("rhythm_guide") or "", pb.get("rules") or [], stats, "微头条与文章"
                 )
-                rule_val = col_txt.text_input(
-                    f"规则 {r_idx + 1}",
-                    value=r.get("rule") or "",
-                    label_visibility="collapsed",
-                    key=f"vl_pb_rtxt_{pid}_{r_idx}",
-                )
-                if r.get("how_to_apply") or r.get("anti_example"):
-                    sub_parts = []
-                    if r.get("how_to_apply"):
-                        sub_parts.append(f"做法：{r['how_to_apply']}")
-                    if r.get("anti_example"):
-                        sub_parts.append(f"避开：{r['anti_example']}")
-                    st.caption("　｜　".join(sub_parts))
-                edited_rules.append({**r, "rule": rule_val.strip(), "enabled": enabled})
+                new_art_rhythm, edited_art_rules = pb.get("article_rhythm_guide") or "", pb.get("article_rules") or []
 
             avoid_default = "\n".join(pb.get("avoid_patterns") or [])
             avoid_text = st.text_area(
@@ -312,13 +360,14 @@ def _render_playbook_editor(pb: dict) -> None:
 
             with st.container(horizontal=True):
                 adopt_clicked = st.form_submit_button(
-                    "保存并采纳生效（注入一键出稿）" if status != "active" else "保存修改（保持生效）",
+                    "保存并采纳生效（微头条与文章写稿都会用）" if status != "active" else "保存修改（保持生效）",
                     type="primary",
                 )
                 save_only_clicked = st.form_submit_button("仅保存修改")
 
         if adopt_clicked or save_only_clicked:
             clean_rules = [r for r in edited_rules if r.get("rule")]
+            clean_art_rules = [r for r in edited_art_rules if r.get("rule")]
             avoid_list = [ln.strip() for ln in avoid_text.splitlines() if ln.strip()]
             try:
                 viral_learning_service.update_playbook(
@@ -328,10 +377,12 @@ def _render_playbook_editor(pb: dict) -> None:
                     rules=clean_rules,
                     avoid_patterns=avoid_list,
                     user_notes=notes_val,
+                    article_rhythm_guide=new_art_rhythm,
+                    article_rules=clean_art_rules,
                 )
                 if adopt_clicked:
                     viral_learning_service.activate_playbook(pid)
-                    st.toast(f"进化卡 v{pb['version_no']} 已采纳生效，后续「一键出稿」将自动按此写法生成与润色")
+                    st.toast(f"进化卡 v{pb['version_no']} 已采纳生效：微头条写稿用微头条写法，文章写稿用文章写法")
                 else:
                     st.toast("已保存进化卡修改")
             except ValueError as exc:
@@ -350,8 +401,20 @@ def _render_playbook_editor(pb: dict) -> None:
                     st.rerun()
 
         if status == "active":
-            with st.expander("查看实际注入「一键出稿」的提示词片段"):
-                st.code(viral_learning_service.format_playbook_prompt_block(pb), language="markdown")
+            with st.expander("查看实际注入写稿的提示词片段"):
+                st.caption("微头条写稿（一键出稿、AI 写作工作台的微头条体裁）：")
+                st.code(
+                    viral_learning_service.format_playbook_prompt_block(pb, content_kind="micro")
+                    or "（该体裁没有启用的规则，不注入）",
+                    language="markdown",
+                )
+                if is_split:
+                    st.caption("文章写稿（深度文章等非微头条体裁）：")
+                    st.code(
+                        viral_learning_service.format_playbook_prompt_block(pb, content_kind="article")
+                        or "（该体裁没有启用的规则，不注入）",
+                        language="markdown",
+                    )
 
 
 def _render_playbooks_tab() -> None:
@@ -383,9 +446,14 @@ def _render_playbooks_tab() -> None:
                 st.markdown(f"状态：{badge} · 样本数：{pb['sample_count']} 篇")
                 if pb.get("summary"):
                     st.write(pb["summary"])
-                for r in pb.get("rules") or []:
-                    prefix = "✓" if r.get("enabled", True) else "—"
-                    st.markdown(f"- {prefix} [{r.get('category', '技法')}] {r.get('rule', '')}")
+                split = pb.get("track_mode") == "split"
+                for label, rules in (
+                    ("微头条" if split else "通用", pb.get("rules") or []),
+                    ("文章", (pb.get("article_rules") or []) if split else []),
+                ):
+                    for r in rules:
+                        prefix = "✓" if r.get("enabled", True) else "—"
+                        st.markdown(f"- {prefix} （{label}）[{r.get('category', '技法')}] {r.get('rule', '')}")
                 if st.button("切回此版本生效", key=f"vl_pb_restore_{pb['id']}"):
                     viral_learning_service.activate_playbook(int(pb["id"]))
                     st.rerun()

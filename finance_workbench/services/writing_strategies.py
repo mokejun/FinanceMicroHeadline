@@ -320,7 +320,10 @@ def build_dynamic_style_context(
     # 注入作者审核通过的「头条高赞写法进化卡」（未启用时不注入）
     from finance_workbench.services import viral_learning_service
 
-    evo_block = viral_learning_service.format_playbook_prompt_block()
+    # 微头条与文章分轨：按当前体裁只注入对应那一轨
+    evo_block = viral_learning_service.format_playbook_prompt_block(
+        content_kind=viral_learning_service.content_kind_for_article_type(article_type)
+    )
     if evo_block:
         lines.append(evo_block)
 

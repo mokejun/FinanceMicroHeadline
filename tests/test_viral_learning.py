@@ -200,8 +200,21 @@ class _EvoAndDraftClient:
                 {
                     "title": "短段顿挫+切身门槛算账法",
                     "summary": "高赞内容都把大政策拆成具体人群的触发门槛，并用短句分段提速。",
-                    "rhythm_guide": "首段不超过60字直接给判断；中间穿插单句短段；结尾落回现实门槛。",
-                    "rules": rules,
+                    "micro": {
+                        "rhythm_guide": "微头条首段不超过60字直接给判断；中间穿插单句短段；结尾落回现实门槛。",
+                        "rules": rules,
+                    },
+                    "article": {
+                        "rhythm_guide": "文章先立题再分三层递进，每层配一张可收藏的对照清单。",
+                        "rules": [
+                            {
+                                "category": "结构层次",
+                                "rule": "全文按三层递进展开，每层用一句小标题式判断开头",
+                                "how_to_apply": "先讲规则变了什么，再讲谁受影响，最后讲怎么应对",
+                                "anti_example": "整篇一个长段落没有层次",
+                            }
+                        ],
+                    },
                     "avoid_patterns": ["用惊叹号制造倒闭恐慌"],
                     "post_analyses": [
                         {
@@ -278,14 +291,50 @@ def test_semi_auto_evolution_playbook_requires_approval_then_feeds_quick_draft()
         repin_count=410,
         comment_count=190,
     )
-    viral.capture_viral_posts(browser_runner=lambda **kw: ([c1, c2], {}, []))
+    c3 = viral.RawViralCandidate(
+        item_id="20000000003",
+        post_type="micro",
+        source_channel="finance_feed",
+        title="我认为油价下调真正受益的不是私家车主",
+        content=(
+            "我认为这轮油价下调，真正受益的不是私家车主，而是跑货运和网约车的人。\n\n"
+            "一年下来多出的油钱，比很多人想的更接近一个月房租。\n\n"
+            "你觉得下调之后，运价会跟着降吗？"
+        ),
+        author="油价观察员",
+        read_count=120000,
+        digg_count=300,
+        comment_count=80,
+    )
+    c4 = viral.RawViralCandidate(
+        item_id="20000000004",
+        post_type="article",
+        source_channel="finance_feed",
+        title="个人养老金账户值不值得开：三类人的算账方式",
+        content=(
+            "个人养老金账户开了一年多，身边观望的人依然很多，核心疑问只有一个：到底划不划算。\n\n"
+            "第一类是月收入刚过起征点的人，每年存入上限内的金额能抵扣的税很有限，更要看产品的长期收益能否跑赢通胀和手续费。\n\n"
+            "第二类是税率档位较高的人，抵扣的税款相当于第一年就拿到的确定收益，这类人开户的性价比最高。\n\n"
+            "第三类是自由职业者，没有单位补充养老，更需要把这个账户当作长期储蓄纪律的工具来用。"
+        ),
+        author="养老账本",
+        read_count=52000,
+        digg_count=410,
+        repin_count=260,
+        comment_count=70,
+    )
+    viral.capture_viral_posts(browser_runner=lambda **kw: ([c1, c2, c3, c4], {}, []))
 
     # 故意混入一条照抄原文超过12字的规则，验证防抄袭守卫自动剔除
     client = _EvoAndDraftClient(copied_span="现款结算换来更低采购成本和稳定品控")
     pb = evo.distill_playbook_draft(days=7, client=client)
     assert pb["status"] == "draft" and pb["version_no"] == 1
+    assert pb["track_mode"] == "split"
     assert len(pb["rules"]) == 2  # 照抄样本原句的第3条被自动拦截
-    assert pb["measured_stats"]["sample_count"] == 2
+    assert len(pb["article_rules"]) == 1 and pb["article_rules"][0]["category"] == "结构层次"
+    # 微头条和文章分别统计，不混在一起
+    assert pb["measured_stats"]["sample_count"] == 2 and pb["measured_stats"]["micro_count"] == 2
+    assert pb["article_measured_stats"]["sample_count"] == 2 and pb["article_measured_stats"]["article_count"] == 2
     assert pb["measured_stats"]["short_para_share"] > 0
 
     # 单篇拆解已回写到样本
@@ -308,10 +357,75 @@ def test_semi_auto_evolution_playbook_requires_approval_then_feeds_quick_draft()
     editor_prompts = [p for p in client_after.prompts if "资深主编" in p]
     assert write_prompts and "短段顿挫+切身门槛算账法" in write_prompts[0]
     assert editor_prompts and "进化卡 v1" in editor_prompts[0]
+    # 微头条写稿只拿到微头条那一轨，不带文章轨
+    assert "微头条首段不超过60字" in write_prompts[0]
+    assert "文章先立题再分三层递进" not in write_prompts[0]
+    assert "适用体裁：微头条" in write_prompts[0]
+
+    # 文章（深度文章）写稿只拿到文章轨
+    from finance_workbench.services import writing_strategies
+
+    deep_ctx = writing_strategies.build_dynamic_style_context(theme_title="养老金", article_type="deep_article")
+    assert "文章先立题再分三层递进" in deep_ctx and "全文按三层递进展开" in deep_ctx
+    assert "微头条首段不超过60字" not in deep_ctx and "适用体裁：文章" in deep_ctx
+    micro_ctx = writing_strategies.build_dynamic_style_context(theme_title="养老金", article_type="viewpoint_micro")
+    assert "微头条首段不超过60字" in micro_ctx and "文章先立题再分三层递进" not in micro_ctx
 
     # 随时可暂停退回基础策略
     evo.deactivate_playbook(int(pb["id"]))
     assert evo.get_active_playbook() is None
+
+
+def test_playbook_track_empty_when_one_kind_lacks_samples_and_legacy_mixed_card_shared():
+    from finance_workbench.services import writing_strategies
+
+    micro_a = viral.RawViralCandidate(
+        item_id="40000000001", post_type="micro", source_channel="finance_feed",
+        title="我认为降息对房贷族的影响被高估了",
+        content="我认为降息对房贷族的影响被高估了。\n\n多数人的房贷利率要等到每年一次的重定价日才会调整，中间这几个月月供其实纹丝不动。\n\n你的重定价日是哪一天？",
+        author="甲", read_count=90000, digg_count=200, comment_count=60,
+    )
+    micro_b = viral.RawViralCandidate(
+        item_id="40000000002", post_type="micro", source_channel="finance_feed",
+        title="我认为社保缴费基数调整是一笔长期账",
+        content="我认为社保缴费基数调整是一笔长期账。\n\n基数涨了，到手工资少了，但个人养老金账户里的积累也在同步增加，只是这笔钱要很多年后才能拿到。\n\n你愿意用现在的钱换以后的钱吗？",
+        author="乙", read_count=80000, digg_count=180, comment_count=55,
+    )
+    viral.capture_viral_posts(browser_runner=lambda **kw: ([micro_a, micro_b], {}, []))
+
+    pb = evo.distill_playbook_draft(days=7, client=_EvoAndDraftClient())
+    # 没有文章样本：文章轨为空，模型即使编造了文章规则也被丢弃
+    assert pb["track_mode"] == "split" and pb["article_rules"] == [] and pb["article_rhythm_guide"] == ""
+    evo.activate_playbook(int(pb["id"]))
+    assert evo.format_playbook_prompt_block(content_kind="article") == ""
+    assert evo.get_active_playbook_for("article") is None
+    assert evo.get_active_playbook_for("micro") is not None
+    assert "进化卡" not in writing_strategies.build_dynamic_style_context(theme_title="x", article_type="deep_article")
+
+    from streamlit.testing.v1 import AppTest
+
+    page_script = (
+        "from finance_workbench import db\n"
+        "from finance_workbench.ui.pages import viral_learning\n"
+        "db.init_db()\n"
+        "viral_learning.render()\n"
+    )
+    at_split = AppTest.from_string(page_script, default_timeout=20)
+    at_split.run()
+    assert not at_split.exception
+
+    # 旧版混合卡：微头条与文章共用同一套内容（向后兼容）
+    from finance_workbench import db
+
+    with db.connect() as conn:
+        conn.execute("UPDATE writing_evolution_playbooks SET track_mode = 'mixed' WHERE id = ?", (int(pb["id"]),))
+    at_legacy = AppTest.from_string(page_script, default_timeout=20)
+    at_legacy.run()
+    assert not at_legacy.exception
+    legacy = evo.get_playbook(int(pb["id"]))
+    assert evo.format_playbook_prompt_block(legacy, content_kind="article") == evo.format_playbook_prompt_block(
+        legacy, content_kind="micro"
+    ) != ""
 
 
 def test_viral_learning_page_renders_cleanly():

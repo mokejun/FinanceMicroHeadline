@@ -1737,10 +1737,22 @@ CREATE TABLE IF NOT EXISTS writing_evolution_playbooks (
     prompt_version TEXT NOT NULL DEFAULT '',
     user_notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    activated_at TEXT NOT NULL DEFAULT ''
+    activated_at TEXT NOT NULL DEFAULT '',
+    track_mode TEXT NOT NULL DEFAULT 'mixed',
+    article_rules_json TEXT NOT NULL DEFAULT '[]',
+    article_rhythm_guide TEXT NOT NULL DEFAULT '',
+    article_measured_stats_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_evolution_playbooks_status ON writing_evolution_playbooks(status, version_no DESC);
 """
+
+# 进化卡按体裁分轨（微头条轨沿用 rules_json 等原字段；文章轨用 article_* 字段；旧卡 track_mode='mixed'）
+VIRAL_PLAYBOOK_TRACK_COLUMNS: list[tuple[str, str]] = [
+    ("track_mode", "TEXT NOT NULL DEFAULT 'mixed'"),
+    ("article_rules_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("article_rhythm_guide", "TEXT NOT NULL DEFAULT ''"),
+    ("article_measured_stats_json", "TEXT NOT NULL DEFAULT '{}'"),
+]
 
 SCHEMA = (
     PHASE1_SCHEMA
@@ -2092,6 +2104,7 @@ def init_db(db_path: Path | str | None = None) -> Path | None:
         _apply_fcp_phase2(conn)
         _apply_fcp_phase3(conn)
         _apply_fcp_phase4(conn)
+        _ensure_columns(conn, "writing_evolution_playbooks", VIRAL_PLAYBOOK_TRACK_COLUMNS)
         _seed_defaults(conn)
         _seed_fcp_phase2(conn)
         _seed_fcp_phase3(conn)
