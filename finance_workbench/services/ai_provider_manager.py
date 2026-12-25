@@ -402,6 +402,44 @@ class AIProviderManager:
                 )
                 raise AIProviderManagerError(combined) from fb_exc
 
+    def complete_with_model(
+        self,
+        model_rec: dict,
+        prompt: str,
+        *,
+        system: str | None = None,
+        max_tokens: int = 1024,
+        purpose: str = "general",
+        prompt_name: str = "",
+    ) -> ManagedCallResult:
+        """只调用指定模型（不走主备切换），成功失败都照常记账。"""
+        try:
+            resp, latency_ms, retries = self._invoke_single_model(
+                model_rec, prompt=prompt, system=system, max_tokens=max_tokens
+            )
+        except AdapterError as exc:
+            self._record_failure(
+                model_rec=model_rec,
+                task_type=purpose,
+                prompt_name=prompt_name,
+                prompt=prompt,
+                latency_ms=int(getattr(exc, "latency_ms", 0) or 0),
+                retry_count=int(getattr(exc, "retries_used", 0) or 0),
+                is_fallback_used=False,
+                error_msg=exc.message,
+            )
+            raise AIProviderManagerError(redact_secrets(exc.message)) from exc
+        return self._record_success(
+            model_rec=model_rec,
+            resp=resp,
+            task_type=purpose,
+            prompt_name=prompt_name,
+            prompt=prompt,
+            latency_ms=latency_ms,
+            retry_count=retries,
+            is_fallback_used=False,
+        )
+
     def _record_success(
         self,
         *,

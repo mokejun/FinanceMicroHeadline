@@ -159,13 +159,17 @@ def test_gemini_adapter_uses_header_not_query_key(monkeypatch):
     assert resp.usage.total_tokens == 12
 
 
-def test_gemini_adapter_disables_thinking_and_retries_without_it_when_rejected(monkeypatch):
+@pytest.mark.parametrize(
+    "message",
+    ["Budget 0 is invalid. This model only works in thinking mode.", "Request contains an invalid argument."],
+)
+def test_gemini_adapter_disables_thinking_and_retries_without_it_when_rejected(monkeypatch, message):
     bodies = []
 
     def fake_post(url, headers=None, json=None, timeout=None):
         bodies.append(json["generationConfig"].get("thinkingConfig"))
         if len(bodies) == 1:
-            return _mock_resp(400, {"error": {"message": "Budget 0 is invalid. This model only works in thinking mode."}})
+            return _mock_resp(400, {"error": {"message": message}})
         return _mock_resp(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]})
 
     monkeypatch.setattr(requests, "post", fake_post)

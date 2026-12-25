@@ -1,4 +1,4 @@
-"""一键出稿：把热点 → 素材 → 观点 → 正文 → 事实核查 → AI 腔/逻辑检查 → 自动修复串成一次调用。
+"""一键出稿：把热点 → 素材 → 观点 → 正文 → 事实核查 → AI 腔/逻辑检查 → 自动修复 → 主编复核润色串成一次调用。
 
 每一步都调用既有服务并写入原有表（项目、素材、观点、作品、版本、核查记录），
 因此生成的稿件在「高级工具」里的写作工作台、质量诊断等页面中都能继续打开。
@@ -16,6 +16,7 @@ from finance_workbench.models import hot_topics_repo, writing_studio_repo
 from finance_workbench.services import (
     article_generator,
     article_optimizer_service,
+    editor_review_service,
     fact_check_service,
     logic_empathy_checks,
     material_integrator,
@@ -42,6 +43,7 @@ STEP_LABELS: dict[str, str] = {
     "draft": "AI 写初稿",
     "checks": "事实核查与表达检查",
     "optimize": "自动修复",
+    "editor": "主编复核润色",
     "final_check": "复核定稿",
 }
 
@@ -60,6 +62,7 @@ class QuickDraftResult:
     change_notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     opinion_report: list[str] = field(default_factory=list)
+    editor_review: dict[str, Any] = field(default_factory=dict)
     steps: list[tuple[str, str, str]] = field(default_factory=list)
 
     @property
@@ -126,6 +129,7 @@ def run_quick_draft(
     article_type: str = "viewpoint_micro",
     length_preset: str = "medium",
     auto_fix: bool = True,
+    editor_review: bool = True,
     progress: Callable[[str, str], None] | None = None,
     client=None,
 ) -> QuickDraftResult:
@@ -311,14 +315,31 @@ def run_quick_draft(
             logger.warning("quick draft optimize failed: %s", exc)
             step("optimize", "failed", str(exc))
             result.warnings.append(f"自动修复失败，保留 AI 初稿：{exc}")
-        if result.final_version_no != result.draft_version_no:
-            step("final_check", "running")
-            try:
-                final_fact = fact_check_service.run_comprehensive_fact_check(result.article_id, client=client)
-                step("final_check", "done")
-            except Exception as exc:  # noqa: BLE001
-                step("final_check", "failed", str(exc))
-                result.warnings.append(f"定稿复核未完成，待确认事项来自初稿：{exc}")
+
+    if editor_review:
+        step("editor", "running")
+        try:
+            rev = editor_review_service.review_and_polish(result.article_id, client=client)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("editor review failed: %s", exc)
+            rev = editor_review_service.EditorReview(error=f"主编复核失败：{exc}")
+        result.editor_review = rev.as_dict()
+        if rev.applied:
+            result.final_version_no = rev.version_no or result.final_version_no
+            step("editor", "done", f"{rev.model_name} 润色已采用")
+        elif rev.ran:
+            step("editor", "done", f"{rev.model_name} 只给了复核意见，润色未采用：{rev.rejected_reason}")
+        else:
+            step("editor", "skipped" if "未分配" in rev.error else "failed", rev.error)
+
+    if result.final_version_no != result.draft_version_no:
+        step("final_check", "running")
+        try:
+            final_fact = fact_check_service.run_comprehensive_fact_check(result.article_id, client=client)
+            step("final_check", "done")
+        except Exception as exc:  # noqa: BLE001
+            step("final_check", "failed", str(exc))
+            result.warnings.append(f"定稿复核未完成，待确认事项来自初稿：{exc}")
 
     if check_opinion:
         final_art = writing_studio_repo.get_generated_article(result.article_id) or art

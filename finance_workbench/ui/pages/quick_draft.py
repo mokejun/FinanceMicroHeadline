@@ -35,6 +35,29 @@ def _pick_topic() -> dict | None:
     return by_id[chosen]
 
 
+def _show_editor_review(rev: dict) -> None:
+    if not rev:
+        return
+    if not rev.get("ran"):
+        if rev.get("error"):
+            st.caption(f"主编复核：{rev['error']}")
+        return
+    score = f"{rev['score_7']}/7 分" if rev.get("score_7") is not None else "未打分"
+    if rev.get("applied"):
+        status = "润色稿已采用（上面就是润色后的版本，原稿保留在历史版本里）"
+    else:
+        status = f"润色稿没有采用（{rev.get('rejected_reason')}），上面仍是原稿"
+    with st.expander(f"主编复核（{rev.get('model_name')}）：{score}｜{status}", expanded=not rev.get("applied")):
+        if rev.get("verdict"):
+            st.markdown(f"**总评**：{rev['verdict']}")
+        for p in rev.get("problems") or []:
+            st.markdown(f"- {p}")
+        if rev.get("applied") and rev.get("change_summary"):
+            st.caption(f"润色改动：{rev['change_summary']}")
+        if not rev.get("applied"):
+            st.caption("复核意见仍可参考，到定稿页按这些问题手动改。")
+
+
 def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
     art = writing_studio_repo.get_generated_article(res.article_id) if res.article_id else None
     if art is None:
@@ -42,7 +65,7 @@ def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
     model_tag = f"｜写稿模型：{art['model_name']}" if art.get("model_name") else ""
     st.success(
         f"出稿完成：初稿 v{res.draft_version_no}"
-        + (f"，自动修复后 v{res.final_version_no}" if res.final_version_no != res.draft_version_no else "")
+        + (f"，修改后定稿 v{res.final_version_no}" if res.final_version_no != res.draft_version_no else "")
         + model_tag
     )
     for w in res.warnings:
@@ -71,6 +94,8 @@ def _show_result(res: quick_draft_service.QuickDraftResult) -> None:
                 "按头条观点类内容的基本条件做规则检查（个人表达、开头亮观点、观点浓度、行文自然）。"
                 "观点浓度是按句子粗估的；论点是否鲜明、能否被反驳，还要你自己读一遍判断。"
             )
+
+    _show_editor_review(res.editor_review)
 
     if st.button("去定稿发布", type="primary"):
         go_to("finalize", fp_article_id=int(res.article_id))

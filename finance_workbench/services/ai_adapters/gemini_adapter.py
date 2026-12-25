@@ -89,9 +89,10 @@ class GeminiAdapter(ProviderAdapter):
 
         # Gemini 3 系列默认开启"思考"，思考 token 会占用 maxOutputTokens，长 JSON 会被截断。
         # 本应用的任务都是按固定格式输出，默认关闭思考；个别模型不允许关闭时自动去掉该参数重试。
+        # 有的模型（如 flash-lite）拒绝时只返回笼统的 "invalid argument"，所以任何 400 都去掉再试一次。
         payload["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
         resp = _post(payload)
-        if resp.status_code == 400 and "thinking" in (resp.text or "").lower():
+        if resp.status_code == 400:
             payload["generationConfig"].pop("thinkingConfig", None)
             resp = _post(payload)
 
